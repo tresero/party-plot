@@ -56,6 +56,18 @@ admin/build.sh                               # tests, builds and publishes the a
 Caddy: `caddy/partyplot.caddy` is appended to `/etc/caddy/Caddyfile` (`caddy validate`, then `systemctl reload
 caddy`). The Cloudflare DNS record `studio` must be **proxied**: the firewall lets only Cloudflare reach ports 80 and 443.
 
+The first certificate cannot be had through the proxy. Once only:
+
+1. Set the `studio` record to DNS only (grey).
+2. Open port 80 for a few minutes, with an undo that runs even if you forget:
+   ```bash
+   RULE="INPUT -i eth0 -p tcp --dport 80 -m comment --comment first-cert -j ACCEPT"
+   iptables -I $RULE && systemd-run --on-active=10min /bin/sh -c "iptables -D $RULE"
+   systemctl reload caddy      # then wait for "certificate obtained successfully" in journalctl -u caddy
+   iptables -D $RULE
+   ```
+3. Set the record back to proxied. Renewals then work through Cloudflare.
+
 ## The first workspace and account
 
 ```bash
