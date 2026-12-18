@@ -1,0 +1,11 @@
+# /etc/postgrest/partyplot.conf, 600 postgrest:postgrest. The real file has partyplot_authenticator's password.
+db-uri             = "postgres://partyplot_authenticator:<password>@localhost:5432/partyplot"
+db-schemas         = "api"
+db-anon-role       = "partyplot_anon"
+server-host        = "127.0.0.1"
+server-port        = 3020
+db-channel-enabled = true
+db-channel         = "pgrst"
+jwt-secret         = "@/run/credentials/postgrest-partyplot.service/jwt.key"
+jwt-role-claim-key = ".role"
+db-pre-request     = "api.check_session"

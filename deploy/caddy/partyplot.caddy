@@ -1,0 +1,30 @@
+# Party Plot (github.com/tresero/party-plot, /var/www/partyplot): the admin at /, PostgREST at /api, passkeyd at
+# /passkey. Sign-in is passkeys only; nothing answers without a valid token except the passkey sign-in and invite calls.
+# Files never pass through here: the browser uploads to and plays from the workspace's own bucket.
+studio.mayulienterprises.com {
+	import security_headers
+	import no_framing
+	encode zstd gzip
+	header X-Robots-Tag "noindex, nofollow"
+
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:3020
+	}
+	handle_path /passkey/* {
+		reverse_proxy 127.0.0.1:3021
+	}
+	handle {
+		root * /var/www/partyplot/site
+		# Media comes from the buckets (any https host), signed per file.
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self' data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		@route {
+			not path /assets/*
+			not file
+		}
+		rewrite @route /index.html
+		@page not path /assets/*
+		header @page Cache-Control "no-cache"
+		file_server
+	}
+}

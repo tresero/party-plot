@@ -1,0 +1,256 @@
+// An episode, clip by clip: who is in each clip, its prompt, and its takes (v1, v2, …) from up to three models at a
+// time, to watch side by side and keep or reject. Nothing is generated without a click and a confirmation that names
+// the rough cost.
+import { memo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
+import { Download, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import type { Pick, StudioDataProvider } from "@/lib/data-provider";
+import { cn } from "@/lib/utils";
+import { errorText, NativeSelect, pad } from "./common";
+import { defaultResolution, estimate, money, snapDuration, sortModels, type VideoModel } from "./models";
+
+const MAX_PICKS = 3;
+const PICKS_KEY = "partyplot.videoPicks";
+const ACTIVE = new Set(["pending", "submitting", "in_progress"]);
+
+// Picks are per browser and shared by every clip: pick once, generate clip after clip.
+const loadPicks = (): Pick[] => {
+  try {
+    return JSON.parse(localStorage.getItem(PICKS_KEY) ?? "") as Pick[];
+  } catch {
+    return [{ model: "alibaba/happywan", resolution: "720p" }];
+  }
+};
+
+type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const ModelPicks = ({ models, picks, setPicks }: { models: VideoModel[]; picks: Pick[]; setPicks: (p: Pick[]) => void }) => {
+  const change = (i: number, model: string) => {
+    const m = models.find((x) => x.id === model);
+    const next = [...picks];
+    if (!m) next.splice(i, 1);
+    else next[i] = { model: m.id, resolution: defaultResolution(m.data) };
+    setPicks(next);
+  };
+  const slots = picks.length < MAX_PICKS ? [...picks, { model: "" }] : picks;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-sm text-muted-foreground">Models:</span>
+      {slots.map((p, i) => {
+        const m = models.find((x) => x.id === p.model);
+        return (
+          <span key={i} className="flex gap-1">
+            <NativeSelect value={p.model} onChange={(e) => change(i, e.target.value)} aria-label={`Model ${i + 1}`}>
+              <option value="">{p.model ? "— remove —" : "+ model"}</option>
+              {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </NativeSelect>
+            {m?.data.supported_resolutions?.length ? (
+              <NativeSelect value={p.resolution} aria-label="Resolution"
+                onChange={(e) => setPicks(picks.map((q, j) => (j === i ? { ...q, resolution: e.target.value } : q)))}>
+                {m.data.supported_resolutions.map((r) => <option key={r}>{r}</option>)}
+              </NativeSelect>
+            ) : null}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: string; onChanged: () => void }) => {
+  const dp = useDataProvider<StudioDataProvider>();
+  const notify = useNotify();
+  const [update] = useUpdate();
+  const judge = (kept: boolean) =>
+    update("take", { id: take.id, data: { kept: take.kept === kept ? null : kept }, previousData: take },
+      { onSuccess: onChanged, onError: (e) => notify(errorText(e, "Could not save"), { type: "error" }) });
+  const again = async () => {
+    if (!window.confirm(`Make this take again on ${modelName}, as a new version? It is charged to your OpenRouter account.`)) return;
+    try {
+      await dp.retryTake(take.id);
+      onChanged();
+    } catch (e) {
+      notify(errorText(e, "Could not queue it"), { type: "error" });
+    }
+  };
+  const p = take.params ?? {};
+  return (
+    <div className={cn("flex w-56 flex-col gap-1 rounded-lg border p-2 text-xs",
+      take.kept === true && "border-green-600 ring-1 ring-green-600", take.kept === false && "opacity-50")}>
+      {take.status === "completed" && take.video_url ? (
+        <video src={take.video_url} controls preload="metadata" playsInline className="aspect-[9/16] w-full rounded bg-black object-contain" />
+      ) : (
+        <div className={cn("flex aspect-[9/16] w-full items-center justify-center rounded bg-muted p-2 text-center",
+          take.status === "failed" && "text-destructive")}>
+          {take.status === "failed" ? take.error : `${String(take.status).replace("_", " ")}…`}
+        </div>
+      )}
+      <div className="flex justify-between">
+        <strong>v{take.version}</strong>
+        <span className="truncate px-1" title={take.model}>{modelName}</span>
+        <span>{money(take.cost)}</span>
+      </div>
+      <div className="flex justify-between text-muted-foreground">
+        <span>{[p.duration && `${p.duration}s`, p.resolution].filter(Boolean).join(" · ")}{take.inputs?.first_frame ? " · continues" : ""}</span>
+        <span>{take.inputs?.images?.length ?? 0} refs</span>
+      </div>
+      <div className="flex gap-1">
+        {take.status === "completed" && (
+          <>
+            <Button size="xs" variant={take.kept === true ? "default" : "outline"} onClick={() => judge(true)} title="Keep">
+              <ThumbsUp />Keep
+            </Button>
+            <Button size="xs" variant={take.kept === false ? "secondary" : "outline"} onClick={() => judge(false)} title="Reject">
+              <ThumbsDown />
+            </Button>
+            <Button size="xs" variant="outline" render={<a href={take.download_url} />} title="Download">
+              <Download />
+            </Button>
+          </>
+        )}
+        <Button size="xs" variant="ghost" onClick={again} title="The same request again, as a new version">
+          <RotateCcw />Again
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
+  clip: Rec; takes: Rec[]; elements: Rec[]; models: VideoModel[]; picks: Pick[]; onChanged: () => void;
+}) => {
+  const dp = useDataProvider<StudioDataProvider>();
+  const notify = useNotify();
+  const [update] = useUpdate();
+  const [busy, setBusy] = useState(false);
+  const [cont, setCont] = useState(false);
+  const save = (field: string, value: unknown) => {
+    if (value !== clip[field]) update("clip", { id: clip.id, data: { [field]: value }, previousData: clip }, { onSuccess: onChanged });
+  };
+  const toggle = async (eid: number) => {
+    const ids: number[] = clip.element_ids.includes(eid) ? clip.element_ids.filter((x: number) => x !== eid) : [...clip.element_ids, eid];
+    try {
+      await dp.setClipElements(clip.id, ids);
+      onChanged();
+    } catch (e) {
+      notify(errorText(e, "Could not save"), { type: "error" });
+    }
+  };
+  const picked = picks.map((p) => ({ p, m: models.find((x) => x.id === p.model) })).filter((x) => x.m);
+  const costs = picked.map(({ p, m }) => estimate(m!.data, p.resolution, clip.duration));
+  const total = costs.every((c) => c !== null) ? costs.reduce((a, b) => a! + b!, 0) : null;
+  const generate = async () => {
+    const what = picked.map(({ p, m }, i) => `${m!.name}${p.resolution ? ` ${p.resolution}` : ""} (${costs[i] === null ? "price unknown" : `≈ ${money(costs[i])}`})`);
+    if (!window.confirm(`Generate C${pad(clip.number)} on:\n\n${what.join("\n")}\n\nTotal ${total === null ? "unknown" : `≈ ${money(total)}`}, charged to your OpenRouter account.`)) return;
+    setBusy(true);
+    try {
+      await dp.createTakes(clip.id, picked.map(({ p }) => p), cont);
+      onChanged();
+    } catch (e) {
+      notify(errorText(e, "Could not queue the takes"), { type: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-sm text-muted-foreground">C{pad(clip.number)}</span>
+          <input defaultValue={clip.title} onBlur={(e) => save("title", e.target.value)} aria-label="Clip title"
+            className="min-w-0 flex-1 bg-transparent text-lg font-semibold outline-none" />
+          <label className="flex items-center gap-1 text-sm text-muted-foreground">
+            target
+            <input type="number" min={1} max={120} defaultValue={clip.duration ?? ""} aria-label="Target seconds"
+              onBlur={(e) => save("duration", e.target.value ? Number(e.target.value) : null)}
+              className="w-14 rounded border bg-background px-1" />s
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {elements.length ? elements.map((el) => (
+            <button key={el.id} type="button" onClick={() => toggle(el.id)} title={`${el.kind}${el.image_url ? "" : " · no image yet"}`}
+              className={cn("flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-0.5 text-xs",
+                clip.element_ids.includes(el.id) ? "border-primary bg-primary/10" : "opacity-60")}>
+              {el.image_url ? <img src={el.image_url} alt="" className="size-5 rounded-full object-cover" />
+                : <span className="size-5 rounded-full bg-muted" />}
+              {el.name}
+            </button>
+          )) : <span className="text-sm text-muted-foreground">The library is empty.</span>}
+        </div>
+        <details>
+          <summary className="cursor-pointer text-sm text-muted-foreground">Prompt</summary>
+          <Textarea defaultValue={clip.prompt} onBlur={(e) => save("prompt", e.target.value)} rows={10} className="mt-2 font-mono text-xs" />
+        </details>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={generate} disabled={busy || !picked.length}>
+            Generate {picked.length > 1 ? `${picked.length} takes` : "take"}{total !== null ? ` · ≈ ${money(total)}` : ""}
+          </Button>
+          {clip.number > 1 && (
+            <label className="flex items-center gap-1 text-sm text-muted-foreground">
+              <input type="checkbox" checked={cont} onChange={(e) => setCont(e.target.checked)} />
+              start from the previous clip's last frame
+            </label>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {picked.map(({ m }) => `${m!.name} ${snapDuration(m!.data, clip.duration) ?? "?"}s`).join(" · ")}
+          </span>
+        </div>
+        {takes.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-2">
+            {takes.map((t) => (
+              <TakeCard key={t.id} take={t} modelName={models.find((m) => m.id === t.model)?.name ?? t.model} onChanged={onChanged} />
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
+
+export const EpisodePage = () => {
+  const id = Number(useParams().id);
+  const { data: episode } = useGetOne("episode", { id });
+  const seriesId = episode?.series_id;
+  const { data: series } = useGetOne("series", { id: seriesId }, { enabled: !!seriesId });
+  const all = { page: 1, perPage: 1000 };
+  const { data: clips, refetch: refetchClips } = useGetList("clip", { filter: { episode_id: id }, sort: { field: "number", order: "ASC" }, pagination: all });
+  const { data: takes, refetch: refetchTakes } = useGetList(
+    "take", { filter: { episode_id: id }, sort: { field: "version", order: "DESC" }, pagination: all },
+    // Follow takes only while something is being made.
+    { refetchInterval: (q) => ((q.state.data as { data?: Rec[] } | undefined)?.data?.some((t) => ACTIVE.has(t.status)) ? 10_000 : false) },
+  );
+  const { data: elements } = useGetList("element", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
+  const { data: rawModels } = useGetList("video_model", { pagination: all, sort: { field: "name", order: "ASC" } });
+  const models = sortModels((rawModels ?? []) as VideoModel[]);
+  const [picks, setPicksState] = useState<Pick[]>(loadPicks);
+  const setPicks = (p: Pick[]) => {
+    setPicksState(p);
+    localStorage.setItem(PICKS_KEY, JSON.stringify(p));
+  };
+  const onChanged = () => {
+    refetchClips();
+    refetchTakes();
+  };
+  if (!episode) return null;
+  const known = picks.filter((p) => models.some((m) => m.id === p.model));
+  return (
+    <div className="flex flex-col gap-4 py-4">
+      <div className="flex flex-wrap items-baseline gap-3">
+        {series && <Link to={`/series/${series.id}`} className="text-sm text-muted-foreground hover:underline">{series.title}</Link>}
+        <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
+        <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
+      </div>
+      <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">
+        <ModelPicks models={models} picks={known} setPicks={setPicks} />
+      </div>
+      {(clips ?? []).map((c) => (
+        <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)} elements={elements ?? []}
+          models={models} picks={known} onChanged={onChanged} />
+      ))}
+    </div>
+  );
+};

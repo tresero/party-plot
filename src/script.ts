@@ -1,0 +1,68 @@
+// Parses reading copy from the vertical-microdrama-script format:
+//   SERIES — EPISODE 3: TITLE / CAST & NEW CHARACTERS … / CLIP 1 — BEAT TITLE — 0:00–0:25 (about 25 s) / INT. PLACE — …
+
+export type ParsedCast = { name: string; description: string };
+export type ParsedClip = { number: number; title: string; duration: number | null; prompt: string; location: ParsedCast | null; characters: string[] };
+export type ParsedEpisode = { seriesTitle: string | null; number: number; title: string; cast: ParsedCast[]; clips: ParsedClip[] };
+
+const DASH = /\s+[—–-]+\s+/;
+
+// "THE CASH SLAP" → "The Cash Slap"; mixed-case titles are left alone.
+export const titleCase = (s: string): string =>
+  s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s'"(-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : s;
+
+const seconds = (t: string): number => t.split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
+
+function parseCast(lines: string[]): ParsedCast[] {
+  return lines
+    .filter((l) => /^\s*[-•*]\s+/.test(l))
+    .map((l) => l.replace(/^\s*[-•*]\s+/, '').trim())
+    .filter((l) => !/off-?screen|text-only|screen-text|no reference image/i.test(l))
+    .map((l) => {
+      const name = l.split(/[,:(]/)[0].trim();
+      return { name: titleCase(name), description: l };
+    })
+    .filter((c) => c.name.length > 0 && c.name.length < 40);
+}
+
+function parseLocation(slugline: string): ParsedCast | null {
+  const m = /^(?:INT\.?\/EXT\.?|EXT\.?\/INT\.?|INT\.?|EXT\.?)\s+(.+)$/i.exec(slugline.trim());
+  if (!m) return null;
+  const description = m[1].replace(/\s*\((CONTINUOUS|LATER|MOMENTS LATER)\)\s*$/i, '').trim();
+  return { name: titleCase(description.split(DASH)[0].trim()), description: slugline.trim() };
+}
+
+export function parseScript(text: string): ParsedEpisode {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const header = lines.find((l) => /EPISODE\s+\d+/i.test(l)) ?? '';
+  const ep = /^(.*?)\s*[—–-]*\s*EPISODE\s+(\d+)\s*[:—–-]?\s*(.*)$/i.exec(header.trim());
+  if (!ep) throw new Error('Could not find the "SERIES — EPISODE N: TITLE" header line');
+
+  const clipStarts = lines.flatMap((l, i) => (/^\s*CLIP\s+\d+\b/i.test(l) ? [i] : []));
+  if (!clipStarts.length) throw new Error('No "CLIP 1 — …" blocks found');
+
+  const castStart = lines.findIndex((l) => /^\s*CAST\b/i.test(l));
+  const cast = castStart >= 0 ? parseCast(lines.slice(castStart + 1, clipStarts.find((s) => s > castStart))) : [];
+  const castNames = cast.map((c) => c.name);
+
+  const clips = clipStarts.map((start, i): ParsedClip => {
+    const block = lines.slice(start, clipStarts[i + 1] ?? lines.length);
+    const head = block[0].trim();
+    const parts = head.split(DASH);
+    const about = /about\s+(\d+)\s*s/i.exec(head);
+    const range = /(\d+:\d{2})\s*[–-]\s*(\d+:\d{2})/.exec(head);
+    const body = block.slice(1).join('\n').trim();
+    const slugline = block.slice(1).find((l) => /^\s*(INT|EXT)\b/i.test(l));
+    return {
+      number: Number(/CLIP\s+(\d+)/i.exec(head)![1]),
+      title: titleCase(parts[1]?.replace(/\s*\d+:\d{2}.*$/, '').trim() || `Clip ${i + 1}`),
+      duration: about ? Number(about[1]) : range ? seconds(range[2]) - seconds(range[1]) : null,
+      prompt: body,
+      location: slugline ? parseLocation(slugline) : null,
+      // A character is "in" a clip if their name (or first name) appears in it.
+      characters: castNames.filter((n) => [n, n.split(' ')[0]].some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(body))),
+    };
+  });
+
+  return { seriesTitle: ep[1].trim() ? titleCase(ep[1].trim()) : null, number: Number(ep[2]), title: titleCase(ep[3].trim() || `Episode ${ep[2]}`), cast, clips };
+}

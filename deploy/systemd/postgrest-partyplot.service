@@ -1,0 +1,16 @@
+[Unit]
+Description=PostgREST for Party Plot (127.0.0.1:3020)
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+# Settings in /etc/postgrest/partyplot.conf (the database password). The JWT key comes in as a systemd credential,
+# which partyplot.conf reads from /run/credentials/postgrest-partyplot.service/jwt.key.
+ExecStart=/usr/local/bin/postgrest /etc/postgrest/partyplot.conf
+LoadCredential=jwt.key:/etc/partyplot/jwt.key
+Restart=always
+RestartSec=5
+User=postgrest
+
+[Install]
+WantedBy=multi-user.target

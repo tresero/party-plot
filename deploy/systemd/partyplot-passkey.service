@@ -1,0 +1,34 @@
+[Unit]
+Description=partyplot-passkeyd: passkey sign-in for Party Plot (127.0.0.1:3021)
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+# Code: /var/www/partyplot/services (build.sh tests, builds and installs the binary).
+# The JWT key is copied in at start: after changing /etc/partyplot/jwt.key, restart.
+ExecStart=/usr/local/bin/partyplot-passkeyd
+EnvironmentFile=/etc/partyplot/passkey.env
+LoadCredential=jwt-hs256.key:/etc/partyplot/jwt.key
+User=partyplot_passkey
+Group=partyplot_passkey
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

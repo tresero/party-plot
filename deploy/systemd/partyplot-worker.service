@@ -1,0 +1,29 @@
+[Unit]
+Description=Party Plot worker: queued takes and library images to OpenRouter, results to each workspace's bucket
+After=postgresql.service network-online.target
+Wants=postgresql.service network-online.target
+
+[Service]
+# Code: /var/www/partyplot/worker (npm ci --omit=dev). Needs ffmpeg for last frames.
+WorkingDirectory=/var/www/partyplot/worker
+ExecStart=/usr/bin/node src/main.ts
+EnvironmentFile=/etc/partyplot/worker.env
+User=partyplot_worker
+Group=partyplot_worker
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

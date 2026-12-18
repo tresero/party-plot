@@ -1,0 +1,5 @@
+# Local Postgres matching mayuli (19) with pgTAP and pg_prove for db/test.sh.
+FROM postgres:19
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-19-pgtap libtap-parser-sourcehandler-pgtap-perl \
+ && rm -rf /var/lib/apt/lists/*

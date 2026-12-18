@@ -1,0 +1,43 @@
+# Local development: Postgres 19 + pgTAP, PostgREST 14 and an S3-compatible store (RustFS), all on 127.0.0.1.
+#   docker compose -f dev/docker-compose.yml up -d --build
+#   dev/reset.sh            rebuild the partyplot database from db/migrations and add a dev account
+#   db/test.sh              run the pgTAP tests in a scratch database
+# dev/jwt.key is a throwaway local key (not in git); production uses /etc/partyplot/jwt.key.
+name: partyplot-dev
+services:
+  db:
+    build: { context: ., dockerfile: Dockerfile.db }
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["127.0.0.1:5434:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./jwt.key:/etc/partyplot/jwt.key:ro
+      - ../db:/db:ro
+  api:
+    image: postgrest/postgrest:v14.18
+    depends_on: [db]
+    environment:
+      PGRST_DB_URI: postgres://partyplot_authenticator:dev@db:5432/partyplot
+      PGRST_DB_SCHEMAS: api
+      PGRST_DB_ANON_ROLE: partyplot_anon
+      PGRST_DB_PRE_REQUEST: api.check_session
+      PGRST_JWT_SECRET: "@/etc/partyplot/jwt.key"
+      PGRST_JWT_ROLE_CLAIM_KEY: .role
+      PGRST_DB_CHANNEL_ENABLED: "true"
+      PGRST_SERVER_PORT: 3003
+    ports: ["127.0.0.1:3013:3003"]
+    volumes:
+      - ./jwt.key:/etc/partyplot/jwt.key:ro
+    restart: unless-stopped
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: devkey
+      RUSTFS_SECRET_KEY: devsecret123
+    ports: ["127.0.0.1:9010:9000"]
+    volumes:
+      - s3data:/data
+volumes:
+  pgdata:
+  s3data:

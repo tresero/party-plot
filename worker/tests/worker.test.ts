@@ -1,0 +1,180 @@
+// The worker end to end against the local dev stack (dev/docker-compose.yml: Postgres and the S3 store) and a fake
+// OpenRouter on this machine. Nothing is sent to OpenRouter and nothing costs money. Works in its own throwaway
+// workspace in the dev database and removes it afterwards. Skipped when the dev stack isn't running.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import pg from 'pg';
+
+const ADMIN = process.env.PARTYPLOT_ADMIN_DB ?? 'postgres://postgres:postgres@127.0.0.1:5434/partyplot';
+const fixture = (name: string) => readFileSync(new URL(`fixtures/${name}`, import.meta.url));
+
+// A one-second test video and a small PNG, made with ffmpeg.
+const dir = mkdtempSync(join(tmpdir(), 'partyplot-test-'));
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=180x320:rate=10:duration=1', '-pix_fmt', 'yuv420p', join(dir, 'v.mp4')]);
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=64x64', '-frames:v', '1', join(dir, 'p.png')]);
+const VIDEO = readFileSync(join(dir, 'v.mp4'));
+const PNG = readFileSync(join(dir, 'p.png'));
+
+// Fake OpenRouter ---------------------------------------------------------------------------------
+const sent: { path: string; body: any }[] = [];
+let jobs = 0;
+const body = async (req: IncomingMessage) => {
+  let s = '';
+  for await (const c of req) s += c;
+  return s ? JSON.parse(s) : null;
+};
+const fake = createServer(async (req, res) => {
+  const json = (v: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(v));
+  if (req.url === '/api/v1/videos/models') return res.end(fixture('video-models.json'));
+  if (req.url === '/api/v1/images/models') return res.end(fixture('image-models.json'));
+  if (req.headers.authorization !== 'Bearer fake-key') return res.writeHead(401).end('no key');
+  if (req.method === 'POST' && req.url === '/api/v1/videos') {
+    sent.push({ path: req.url, body: await body(req) });
+    return json({ id: `job-${++jobs}`, status: 'pending' });
+  }
+  const poll = req.url?.match(/^\/api\/v1\/videos\/(job-\d+)$/);
+  if (poll) return json({ id: poll[1], status: 'completed', unsigned_urls: [`${origin}/content/${poll[1]}`], usage: { cost: 1.25 } });
+  if (req.url?.startsWith('/content/')) return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(VIDEO);
+  if (req.method === 'POST' && req.url === '/api/v1/images') {
+    sent.push({ path: req.url, body: await body(req) });
+    return json({ data: [{ b64_json: PNG.toString('base64'), media_type: 'image/png' }], usage: { cost: 0.04 } });
+  }
+  res.writeHead(404).end();
+});
+let origin = '';
+
+const admin = new pg.Client({ connectionString: ADMIN });
+let up = true;
+let ws = 0;
+let w: {
+  submitPending: () => Promise<void>;
+  pollInProgress: () => Promise<void>;
+  recoverInterrupted: () => Promise<void>;
+  runImageJobs: () => Promise<void>;
+  refreshModels: () => Promise<void>;
+  saveBytes: (ws: number, b: Buffer, t: string) => Promise<string>;
+  signUrl: (ws: number, m: 'GET' | 'PUT', k: string) => Promise<string>;
+  pool: pg.Pool;
+};
+const q = async <T extends pg.QueryResultRow = any>(sql: string, p: unknown[] = []) => (await admin.query<T>(sql, p)).rows;
+
+before(async () => {
+  try {
+    await admin.connect();
+  } catch {
+    up = false;
+    return;
+  }
+  await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+  origin = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+  process.env.OPENROUTER_API_ORIGIN = origin;
+  process.env.OPENROUTER_API_KEY = 'fake-key';
+  const takes = await import('../src/takes.ts');
+  const images = await import('../src/images.ts');
+  const models = await import('../src/models.ts');
+  const storage = await import('../src/storage.ts');
+  const db = await import('../src/db.ts');
+  w = { ...takes, ...images, ...models, ...storage, pool: db.pool };
+
+  [{ id: ws }] = await q(`INSERT INTO plot.workspace (name) VALUES ('worker test ' || gen_random_uuid()) RETURNING id`);
+  await q(`INSERT INTO plot.storage (workspace_id, endpoint, bucket, path_style, access_key_id, secret_access_key, prefix)
+           VALUES ($1, 'http://localhost:9010', 'partyplot', true, 'devkey', 'devsecret123', 'worker-test/')`, [ws]);
+});
+
+after(async () => {
+  if (!up) return;
+  if (ws) {
+    await q(`DELETE FROM plot.series WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM plot.storage WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM plot.workspace WHERE id = $1`, [ws]);
+  }
+  await admin.end();
+  await w?.pool.end();
+  fake.close();
+});
+
+test('the worker takes queued work to OpenRouter and keeps the results in the bucket', async (t) => {
+  if (!up) return t.skip('dev stack not running (docker compose -f dev/docker-compose.yml up -d; dev/reset.sh)');
+
+  await w.refreshModels();
+  assert.deepEqual((await q(`SELECT id FROM plot.video_model ORDER BY id`)).map((r) => r.id),
+    ['alibaba/happywan', 'google/veo-3.1-lite', 'meta/muse-video-2']);
+
+  // A series with two clips and Marta, who has a reference image and a voice.
+  const [{ id: series }] = await q(`INSERT INTO plot.series (workspace_id, title) VALUES ($1, 'Test') RETURNING id`, [ws]);
+  const [{ id: ep }] = await q(`INSERT INTO plot.episode (workspace_id, series_id, number) VALUES ($1, $2, 3) RETURNING id`, [ws, series]);
+  const [c1, c2] = await q(`INSERT INTO plot.clip (workspace_id, episode_id, number, duration, prompt)
+                            VALUES ($1, $2, 1, 25, 'Marta slides the envelope.'), ($1, $2, 2, 20, 'Brady refuses.') RETURNING id`, [ws, ep]);
+  const imageKey = await w.saveBytes(ws, PNG, 'image/png');
+  const voiceKey = await w.saveBytes(ws, Buffer.from('ID3 fake mp3'), 'audio/mpeg');
+  assert.match(imageKey, /^worker-test\/images\/[0-9a-f]{64}\.png$/);
+  const [{ id: marta }] = await q(`INSERT INTO plot.element (workspace_id, series_id, kind, name, voice_key)
+                                   VALUES ($1, $2, 'character', 'Marta', $3) RETURNING id`, [ws, series, voiceKey]);
+  await q(`INSERT INTO plot.element_image (workspace_id, element_id, file_key) VALUES ($1, $2, $3)`, [ws, marta, imageKey]);
+  await q(`INSERT INTO plot.clip_element (workspace_id, clip_id, element_id) VALUES ($1, $2, $3), ($1, $4, $3)`, [ws, c1.id, marta, c2.id]);
+
+  // v1 on HappyWan.
+  const [v1] = await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model, resolution)
+                        VALUES ($1, $2, 1, 'alibaba/happywan', '720p') RETURNING id`, [ws, c1.id]);
+  await w.submitPending();
+  const req = sent.at(-1)!.body;
+  assert.equal(req.model, 'alibaba/happywan');
+  assert.equal(req.duration, 25);
+  assert.equal(req.generate_audio, true);
+  assert.match(req.input_references[0].image_url.url, /^data:image\/png;base64,/);
+  assert.match(req.input_references[1].audio_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/audio\/.*X-Amz-Signature=/);
+  assert.match(req.prompt, /References — image 1: Marta \(character\); audio 1: Marta's voice\.$/);
+  let [take] = await q(`SELECT * FROM plot.take WHERE id = $1`, [v1.id]);
+  assert.equal(take.status, 'in_progress');
+  assert.equal(take.job_id, `job-${jobs}`);
+  assert.deepEqual(take.inputs.images, [{ key: imageKey, label: 'Marta (character)' }]);
+
+  await w.pollInProgress();
+  [take] = await q(`SELECT * FROM plot.take WHERE id = $1`, [v1.id]);
+  assert.equal(take.status, 'completed');
+  assert.equal(Number(take.cost), 1.25);
+  assert.match(take.video_key, /^worker-test\/videos\/[0-9a-f]{64}\.mp4$/);
+  assert.match(take.last_frame_key, /^worker-test\/images\/[0-9a-f]{64}\.png$/);
+  const saved = Buffer.from(await (await fetch(await w.signUrl(ws, 'GET', take.video_key))).arrayBuffer());
+  assert.ok(saved.equals(VIDEO), 'the video in the bucket is the one OpenRouter made');
+
+  // Clip 2 continues from clip 1's last frame; Muse never gets the audio flag.
+  await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model, continue_from_previous)
+           VALUES ($1, $2, 1, 'alibaba/happywan', true), ($1, $2, 2, 'meta/muse-video-2', false)`, [ws, c2.id]);
+  await w.submitPending();
+  const [happy, muse] = sent.slice(-2).map((s) => s.body);
+  assert.equal(happy.frame_images[0].frame_type, 'first_frame');
+  assert.match(happy.frame_images[0].image_url.url, /^data:image\/png;base64,/);
+  assert.equal(muse.model, 'meta/muse-video-2');
+  assert.equal('generate_audio' in muse, false);
+
+  // A take the model can't make fails before anything is sent.
+  const before = sent.length;
+  await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model, resolution) VALUES ($1, $2, 3, 'meta/muse-video-2', '4K')`, [ws, c2.id]);
+  await w.submitPending();
+  assert.equal(sent.length, before, 'nothing was sent');
+  assert.match((await q(`SELECT error FROM plot.take WHERE clip_id = $1 AND version = 3`, [c2.id]))[0].error, /can't make 4K/);
+
+  // A take cut off mid-send is never resent.
+  await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model, status) VALUES ($1, $2, 4, 'alibaba/happywan', 'submitting')`, [ws, c2.id]);
+  await w.recoverInterrupted();
+  await w.submitPending();
+  assert.equal(sent.length, before, 'still nothing was sent');
+  assert.equal((await q(`SELECT status FROM plot.take WHERE clip_id = $1 AND version = 4`, [c2.id]))[0].status, 'failed');
+
+  // Library images from text.
+  await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, use_existing)
+           VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', true)`, [ws, marta]);
+  await w.runImageJobs();
+  assert.match(sent.at(-1)!.body.input_references[0].image_url.url, /^data:image\/png;base64,/);
+  const imgs = await q(`SELECT model, cost, is_primary FROM plot.element_image WHERE element_id = $1 ORDER BY id`, [marta]);
+  assert.equal(imgs.length, 2);
+  assert.deepEqual([imgs[1].model, Number(imgs[1].cost), imgs[1].is_primary], ['google/gemini-nano-banana-3', 0.04, false]);
+  assert.equal((await q(`SELECT status FROM plot.image_job WHERE element_id = $1`, [marta]))[0].status, 'completed');
+});
