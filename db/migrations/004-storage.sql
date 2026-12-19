@@ -1,11 +1,13 @@
--- Storage: every workspace keeps its files in its own S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2,
--- Hetzner Object Storage, ...). Nothing is stored on the server.
+-- A workspace's own accounts elsewhere: its S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, Hetzner Object
+-- Storage, ...) and its OpenRouter key, which pays for its generations. Nothing is stored on the server, and no
+-- workspace spends another's money.
 --
 -- Files are named by what is in them: <prefix><kind>/<sha256>.<ext>, so the same file is stored once however often
 -- it is used. Readable names (E03-C02-v4-happywan.mp4) are given only when a file is downloaded.
 --
--- The secret key never leaves the database: no view shows it (api.storage only says whether one is set), and it is
--- written only through api.set_storage. Links are signed here (AWS Signature V4, query string): the browser uploads
+-- Secrets never leave the database: no view shows them (api.storage and api.workspace only say whether one is set),
+-- and they are written only through api.set_storage and api.set_openrouter_key, by members with the settings
+-- permission. Links are signed here (AWS Signature V4, query string): the browser uploads
 -- straight to the bucket with a link from api.upload_url and plays files through the signed links in the views; the
 -- worker signs links for OpenRouter (reference images, voices, last frames) and for saving finished takes.
 
@@ -32,7 +34,32 @@ COMMENT ON TABLE plot.storage IS
   'non-AWS stores and for local development. No app role can read this table: see api.storage and plot.sign_url.';
 CREATE TRIGGER touch BEFORE UPDATE ON plot.storage FOR EACH ROW EXECUTE FUNCTION plot.touch();
 -- No grants to any app role and no row security: only functions owned by partyplot_owner read it, each held to one
--- workspace (the signed-in one, or the one the worker names).
+-- workspace (the signed-in one, or the one the worker names). The same goes for plot.openrouter_key.
+
+CREATE TABLE plot.openrouter_key (
+  workspace_id bigint PRIMARY KEY DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
+  api_key      text NOT NULL CONSTRAINT openrouter_key_set CHECK (api_key ~ '^\S{20,}$'),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE plot.openrouter_key IS 'The OpenRouter key a workspace''s generations are paid from.';
+CREATE TRIGGER touch BEFORE UPDATE ON plot.openrouter_key FOR EACH ROW EXECUTE FUNCTION plot.touch();
+
+CREATE FUNCTION plot.openrouter_key_for(ws bigint) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$ SELECT k.api_key FROM plot.openrouter_key k WHERE k.workspace_id = ws $$;
+COMMENT ON FUNCTION plot.openrouter_key_for(bigint) IS
+  'For the worker only: the key to send a workspace''s generation with. SECURITY DEFINER: reads the key.';
+
+-- Whether the signed-in workspace has each of them (for views and checks; the tables are closed to app roles).
+CREATE FUNCTION plot.has_storage() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$ SELECT EXISTS (SELECT FROM plot.storage s WHERE s.workspace_id = plot.current_workspace()) $$;
+CREATE FUNCTION plot.has_openrouter_key() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$ SELECT EXISTS (SELECT FROM plot.openrouter_key k WHERE k.workspace_id = plot.current_workspace()) $$;
 
 -- Percent-encoding the way Signature V4 wants it: everything but A-Z a-z 0-9 - . _ ~ (and / in a path).
 CREATE FUNCTION plot.uri_encode(s text, keep_slash boolean DEFAULT false) RETURNS text
@@ -145,7 +172,7 @@ BEGIN
 END $$;
 COMMENT ON FUNCTION plot.sign_url(bigint, text, text, text) IS
   'A signed GET or PUT link for a key in a workspace''s bucket, or NULL with no key or no bucket set up. For the worker '
-  'and for SECURITY DEFINER functions only: editors use plot.file_url, which is held to their own workspace. '
+  'and for SECURITY DEFINER functions only: members use plot.file_url, which is held to their own workspace. '
   'SECURITY DEFINER: reads the secret key.';
 
 -- For views: a download link for a file in the signed-in workspace.
@@ -181,13 +208,13 @@ END $$;
 -- For the admin ----------------------------------------------------------------------------------
 
 -- Not security_invoker on purpose: plot.storage is closed to app roles. Shows the signed-in workspace's bucket, never
--- the secret. Superadmin only.
+-- the secret, to members with the settings permission.
 CREATE VIEW api.storage AS
   SELECT s.workspace_id AS id, s.endpoint, s.region, s.bucket, s.prefix, s.path_style, s.access_key_id,
          true AS has_secret, s.updated_at
     FROM plot.storage s
-   WHERE s.workspace_id = plot.current_workspace();
-COMMENT ON VIEW api.storage IS 'The signed-in workspace''s bucket (superadmin only), without its secret key.';
+   WHERE s.workspace_id = plot.current_workspace() AND plot.can('settings');
+COMMENT ON VIEW api.storage IS 'The signed-in workspace''s bucket, without its secret key (settings permission).';
 
 CREATE FUNCTION api.set_storage(endpoint text, bucket text, access_key_id text, secret_access_key text DEFAULT NULL,
                                 region text DEFAULT 'us-east-1', prefix text DEFAULT '', path_style boolean DEFAULT false)
@@ -198,9 +225,7 @@ AS $$
 DECLARE
   ws bigint := plot.current_workspace();
 BEGIN
-  IF ws IS NULL THEN
-    RAISE EXCEPTION 'Sign in to a workspace first' USING ERRCODE = 'insufficient_privilege';
-  END IF;
+  PERFORM plot.require('settings');
   IF nullif(secret_access_key, '') IS NULL THEN
     UPDATE plot.storage s
        SET endpoint = rtrim(set_storage.endpoint, '/'), bucket = set_storage.bucket,
@@ -221,8 +246,25 @@ BEGIN
         path_style = excluded.path_style;
 END $$;
 COMMENT ON FUNCTION api.set_storage(text, text, text, text, text, text, boolean) IS
-  'Superadmin only: sets the signed-in workspace''s bucket. Leave secret_access_key empty to keep the saved one. '
+  'Sets the signed-in workspace''s bucket (settings permission). Leave secret_access_key empty to keep the saved one. '
   'Returns nothing, so the secret is never sent back. SECURITY DEFINER: writes plot.storage.';
+
+CREATE FUNCTION api.set_openrouter_key(api_key text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  PERFORM plot.require('settings');
+  IF nullif(btrim(api_key), '') IS NULL THEN
+    DELETE FROM plot.openrouter_key k WHERE k.workspace_id = plot.current_workspace();
+    RETURN;
+  END IF;
+  INSERT INTO plot.openrouter_key (workspace_id, api_key) VALUES (plot.current_workspace(), btrim(api_key))
+  ON CONFLICT (workspace_id) DO UPDATE SET api_key = excluded.api_key;
+END $$;
+COMMENT ON FUNCTION api.set_openrouter_key(text) IS
+  'Sets the signed-in workspace''s OpenRouter key (settings permission); empty removes it, which stops generating. '
+  'Returns nothing, so the key is never sent back. SECURITY DEFINER: writes plot.openrouter_key.';
 
 CREATE FUNCTION api.upload_url(sha256 text, content_type text) RETURNS json
 LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -233,28 +275,29 @@ DECLARE
   key text;
   url text;
 BEGIN
+  PERFORM plot.require('edit');
   key := plot.file_key(ws, sha256, content_type);
   url := plot.sign_url(ws, 'PUT', key);
   IF url IS NULL THEN
-    RAISE EXCEPTION 'This workspace has no storage yet: a superadmin sets it up under Storage'
+    RAISE EXCEPTION 'This workspace has no storage yet: someone with the settings permission sets it up under Settings'
       USING ERRCODE = 'no_data_found';
   END IF;
   RETURN json_build_object('key', key, 'url', url);
 END $$;
 COMMENT ON FUNCTION api.upload_url(text, text) IS
-  'Where the browser uploads a file: its key (named by its SHA-256) and a 15-minute signed PUT link. The browser '
+  'Where the browser uploads a file (edit permission): its key (named by its SHA-256) and a 15-minute signed PUT link. The browser '
   'computes the SHA-256 first. SECURITY DEFINER: signs with the workspace''s secret key.';
 
 RESET ROLE;
 
 GRANT EXECUTE ON FUNCTION plot.uri_encode(text, boolean),
   plot.presign(text, text, text, text, boolean, text, text, text, int, timestamptz, jsonb)
-  TO partyplot_editor, partyplot_worker;
-GRANT EXECUTE ON FUNCTION plot.file_key(bigint, text, text) TO partyplot_worker;
-GRANT EXECUTE ON FUNCTION plot.file_url(text, text) TO partyplot_editor;
-GRANT EXECUTE ON FUNCTION plot.sign_url(bigint, text, text, text) TO partyplot_worker;
-GRANT EXECUTE ON FUNCTION api.upload_url(text, text) TO partyplot_editor;
-GRANT EXECUTE ON FUNCTION api.set_storage(text, text, text, text, text, text, boolean) TO partyplot_superadmin;
-GRANT SELECT ON api.storage TO partyplot_superadmin;
+  TO partyplot_member, partyplot_worker;
+GRANT EXECUTE ON FUNCTION plot.file_key(bigint, text, text), plot.sign_url(bigint, text, text, text),
+  plot.openrouter_key_for(bigint) TO partyplot_worker;
+GRANT EXECUTE ON FUNCTION plot.file_url(text, text), plot.has_storage(), plot.has_openrouter_key(),
+  api.upload_url(text, text), api.set_storage(text, text, text, text, text, text, boolean), api.set_openrouter_key(text)
+  TO partyplot_member;
+GRANT SELECT ON api.storage TO partyplot_member;
 
 COMMIT;

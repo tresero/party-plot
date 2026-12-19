@@ -2,30 +2,20 @@
 -- optional voice samples), and takes: one generation of one clip by one model, numbered v1, v2, ... per clip.
 --
 -- Generation is a queue in the database. The admin adds rows (api.create_takes, api.retry_take, plot.image_job); the
--- worker (worker/, role partyplot_worker) wakes on NOTIFY partyplot_work, claims them, calls OpenRouter, saves the
--- results to the workspace's bucket and fills in status, cost and file keys. Nothing is generated unless a person
--- asked for it, and never without a bucket to keep the result in.
+-- worker (worker/, role partyplot_worker) wakes on NOTIFY partyplot_work, claims them, calls OpenRouter with the
+-- workspace's own key, saves the results to the workspace's bucket and fills in status, cost and file keys. Nothing is
+-- generated unless a person with the generate permission asked for it, within their monthly limit, and never without
+-- a bucket to keep the result in (plot.check_generation).
 
 BEGIN;
 
 SET ROLE partyplot_owner;
 
-CREATE FUNCTION plot.current_email() RETURNS text
-LANGUAGE sql STABLE
-SET search_path = pg_catalog
-AS $$ SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'email' $$;
-
--- Whether the signed-in workspace has a bucket (plot.storage is closed to app roles).
-CREATE FUNCTION plot.has_storage() RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog
-AS $$ SELECT EXISTS (SELECT FROM plot.storage s WHERE s.workspace_id = plot.current_workspace()) $$;
-
 -- Tables -----------------------------------------------------------------------------------------
 
 CREATE TABLE plot.series (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   title        text NOT NULL CONSTRAINT series_title_trimmed CHECK (title = btrim(title) AND title <> ''),
   aspect_ratio text NOT NULL DEFAULT '9:16'
                CONSTRAINT series_aspect_known CHECK (aspect_ratio IN ('9:16', '16:9', '1:1', '4:5', '3:4', '4:3', '21:9')),
@@ -38,7 +28,7 @@ COMMENT ON TABLE plot.series IS 'A show. Its aspect ratio applies to every take;
 
 CREATE TABLE plot.episode (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   series_id    bigint NOT NULL,
   number       int NOT NULL CONSTRAINT episode_number_positive CHECK (number > 0),
   title        text NOT NULL DEFAULT '',
@@ -53,7 +43,7 @@ COMMENT ON COLUMN plot.episode.script IS 'The script as last imported (vertical-
 
 CREATE TABLE plot.clip (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   episode_id   bigint NOT NULL,
   number       int NOT NULL CONSTRAINT clip_number_positive CHECK (number > 0),
   title        text NOT NULL DEFAULT '',
@@ -70,7 +60,7 @@ COMMENT ON COLUMN plot.clip.duration IS 'Target seconds; each model gets the nea
 
 CREATE TABLE plot.element (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   series_id    bigint NOT NULL,
   kind         text NOT NULL CONSTRAINT element_kind_known CHECK (kind IN ('character', 'location', 'prop')),
   name         text NOT NULL CONSTRAINT element_name_trimmed CHECK (name = btrim(name) AND name <> ''),
@@ -87,7 +77,7 @@ COMMENT ON COLUMN plot.element.voice_key IS 'Optional voice sample in the bucket
 
 CREATE TABLE plot.element_image (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   element_id   bigint NOT NULL,
   file_key     text NOT NULL,
   prompt       text,
@@ -103,7 +93,7 @@ COMMENT ON TABLE plot.element_image IS
   'A reference image, uploaded (no model) or generated. The primary one goes first to every model.';
 
 CREATE TABLE plot.clip_element (
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   clip_id      bigint NOT NULL,
   element_id   bigint NOT NULL,
   PRIMARY KEY (clip_id, element_id),
@@ -115,7 +105,7 @@ COMMENT ON TABLE plot.clip_element IS 'Who and what is in a clip: their referenc
 
 CREATE TABLE plot.take (
   id                     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id           bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id           bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   clip_id                bigint NOT NULL,
   version                int NOT NULL CONSTRAINT take_version_positive CHECK (version > 0),
   model                  text NOT NULL,
@@ -133,7 +123,7 @@ CREATE TABLE plot.take (
   last_frame_key         text,
   error                  text,
   kept                   boolean,
-  created_by             text DEFAULT plot.current_email(),
+  created_by             uuid DEFAULT plot.current_person() REFERENCES auth_private.users ON DELETE SET NULL,
   created_at             timestamptz NOT NULL DEFAULT now(),
   updated_at             timestamptz NOT NULL DEFAULT now(),
   finished_at            timestamptz,
@@ -148,7 +138,7 @@ COMMENT ON TABLE plot.take IS
 
 CREATE TABLE plot.image_job (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace,
+  workspace_id bigint NOT NULL DEFAULT plot.current_workspace() REFERENCES plot.workspace ON DELETE CASCADE,
   element_id   bigint NOT NULL,
   model        text NOT NULL,
   prompt       text NOT NULL CONSTRAINT image_job_prompt_set CHECK (btrim(prompt) <> ''),
@@ -159,7 +149,7 @@ CREATE TABLE plot.image_job (
                CONSTRAINT image_job_status_known CHECK (status IN ('pending', 'running', 'completed', 'failed')),
   cost         numeric(12, 6),
   error        text,
-  created_by   text DEFAULT plot.current_email(),
+  created_by   uuid DEFAULT plot.current_person() REFERENCES auth_private.users ON DELETE SET NULL,
   created_at   timestamptz NOT NULL DEFAULT now(),
   updated_at   timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (workspace_id, element_id) REFERENCES plot.element (workspace_id, id) ON DELETE CASCADE
@@ -193,29 +183,34 @@ BEGIN
   LOOP
     EXECUTE format('CREATE TRIGGER touch BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION plot.touch()', t);
   END LOOP;
-  FOREACH t IN ARRAY ARRAY['plot.series', 'plot.episode', 'plot.clip', 'plot.element', 'plot.element_image',
-                           'plot.clip_element', 'plot.take', 'plot.image_job']
+  FOREACH t IN ARRAY ARRAY['plot.series', 'plot.episode', 'plot.clip', 'plot.element', 'plot.element_image']
   LOOP
     PERFORM plot.keep_workspace_apart(t::regclass);
   END LOOP;
+  -- Who is in a clip is part of editing it, so unlinking needs edit, not delete.
+  PERFORM plot.keep_workspace_apart('plot.clip_element', remove => 'edit');
+  -- Takes and library images cost money to make.
+  PERFORM plot.keep_workspace_apart('plot.take', make => 'generate');
+  PERFORM plot.keep_workspace_apart('plot.image_job', make => 'generate');
 END $$;
+-- A clip with no takes yet is only script: editing may remove it (a revised script that cuts it, api.import_script).
+CREATE POLICY remove_untaken ON plot.clip FOR DELETE
+  USING (workspace_id = plot.current_workspace() AND (SELECT plot.can('edit'))
+         AND NOT EXISTS (SELECT FROM plot.take t WHERE t.clip_id = clip.id));
 
--- Takes and image jobs are made by the functions below and changed by the worker; an editor only judges a take.
-REVOKE INSERT, UPDATE ON plot.take FROM partyplot_editor;
-GRANT INSERT (clip_id, version, model, resolution, continue_from_previous) ON plot.take TO partyplot_editor;
-GRANT UPDATE (kept) ON plot.take TO partyplot_editor;
-REVOKE UPDATE ON plot.image_job FROM partyplot_editor;
-REVOKE INSERT ON plot.image_job FROM partyplot_editor;
-GRANT INSERT (element_id, model, prompt, aspect_ratio, n, use_existing) ON plot.image_job TO partyplot_editor;
+-- Takes and image jobs are made by the functions below and changed by the worker; a member only judges a take.
+REVOKE INSERT, UPDATE ON plot.take FROM partyplot_member;
+GRANT INSERT (clip_id, version, model, resolution, continue_from_previous) ON plot.take TO partyplot_member;
+GRANT UPDATE (kept) ON plot.take TO partyplot_member;
+REVOKE INSERT, UPDATE ON plot.image_job FROM partyplot_member;
+GRANT INSERT (element_id, model, prompt, aspect_ratio, n, use_existing) ON plot.image_job TO partyplot_member;
 -- Library images come from uploads or the worker; only which one is primary changes afterwards.
-REVOKE UPDATE ON plot.element_image FROM partyplot_editor;
-GRANT UPDATE (is_primary) ON plot.element_image TO partyplot_editor;
--- Who is in a clip is part of editing it, so editors may unlink.
-GRANT DELETE ON plot.clip_element TO partyplot_editor;
+REVOKE UPDATE ON plot.element_image FROM partyplot_member;
+GRANT UPDATE (is_primary) ON plot.element_image TO partyplot_member;
 
 GRANT UPDATE ON plot.take, plot.image_job TO partyplot_worker;
 GRANT INSERT ON plot.element_image TO partyplot_worker;
-GRANT SELECT ON plot.video_model, plot.image_model TO partyplot_editor;
+GRANT SELECT ON plot.video_model, plot.image_model TO partyplot_member;
 GRANT SELECT, INSERT, UPDATE, DELETE ON plot.video_model, plot.image_model TO partyplot_worker;
 
 -- The first image of an element is its primary one.
@@ -231,6 +226,55 @@ BEGIN
 END $$;
 CREATE TRIGGER first_is_primary BEFORE INSERT ON plot.element_image
   FOR EACH ROW EXECUTE FUNCTION plot.first_image_is_primary();
+
+-- What a person has spent on generations in a workspace this calendar month (UTC): takes and library images they asked
+-- for, as OpenRouter charged them.
+CREATE FUNCTION plot.spent_this_month(ws bigint, person uuid) RETURNS numeric
+LANGUAGE sql STABLE
+SET search_path = pg_catalog
+AS $$
+  SELECT coalesce(sum(x.cost), 0) FROM (
+    SELECT t.cost FROM plot.take t
+     WHERE t.workspace_id = ws AND t.created_by = person AND t.created_at >= date_trunc('month', now(), 'UTC')
+    UNION ALL
+    SELECT j.cost FROM plot.image_job j
+     WHERE j.workspace_id = ws AND j.created_by = person AND j.created_at >= date_trunc('month', now(), 'UTC')) x
+$$;
+
+-- Before anything is queued for the worker: the person may generate and is under their monthly limit, and the
+-- workspace has a bucket for the result and an OpenRouter key to pay with. The limit counts what has been charged, so
+-- the generations queued in one go when the limit is reached can still finish.
+CREATE FUNCTION plot.check_generation() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  lim   numeric := (SELECT m.monthly_limit FROM plot.member m
+                     WHERE m.workspace_id = plot.current_workspace() AND m.user_id = plot.current_person());
+  spent numeric;
+BEGIN
+  PERFORM plot.require('generate');
+  IF NOT plot.has_storage() THEN
+    RAISE EXCEPTION 'This workspace has no storage yet: someone with the settings permission sets it up under Settings'
+      USING ERRCODE = 'no_data_found';
+  END IF;
+  IF NOT plot.has_openrouter_key() THEN
+    RAISE EXCEPTION 'This workspace has no OpenRouter key yet: someone with the settings permission adds it under Settings'
+      USING ERRCODE = 'no_data_found';
+  END IF;
+  IF lim IS NOT NULL THEN
+    spent := plot.spent_this_month(plot.current_workspace(), plot.current_person());
+    IF spent >= lim THEN
+      RAISE EXCEPTION 'You have reached your monthly limit: $% of $% spent', round(spent, 2), lim
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+COMMENT ON FUNCTION plot.check_generation() IS
+  'BEFORE INSERT on take and image_job. SECURITY DEFINER: reads whether the workspace''s bucket and key are set.';
+CREATE TRIGGER check_generation BEFORE INSERT ON plot.take FOR EACH ROW EXECUTE FUNCTION plot.check_generation();
+CREATE TRIGGER check_generation BEFORE INSERT ON plot.image_job FOR EACH ROW EXECUTE FUNCTION plot.check_generation();
 
 -- Wakes the worker.
 CREATE FUNCTION plot.notify_work() RETURNS trigger
@@ -329,14 +373,13 @@ CREATE VIEW api.model_stats WITH (security_invoker = true) AS
    WHERE t.status IN ('completed', 'failed')
    GROUP BY e.series_id, t.model;
 
-GRANT SELECT, INSERT, UPDATE ON api.series, api.episode, api.clip, api.element TO partyplot_editor;
-GRANT SELECT ON api.element_image, api.take, api.image_job, api.video_model, api.image_model, api.model_stats,
-  api.clip_element TO partyplot_editor;
-GRANT INSERT ON api.image_job, api.clip_element TO partyplot_editor;
-GRANT UPDATE ON api.take, api.element_image TO partyplot_editor;
-GRANT DELETE ON api.clip_element TO partyplot_editor;
-GRANT DELETE ON api.series, api.episode, api.clip, api.element, api.element_image, api.take, api.image_job
-  TO partyplot_superadmin;
+-- What each person may do through these is decided by row security on the tables (plot.keep_workspace_apart).
+GRANT SELECT, INSERT, UPDATE, DELETE ON api.series, api.episode, api.clip, api.element TO partyplot_member;
+GRANT SELECT, DELETE ON api.element_image, api.take, api.image_job TO partyplot_member;
+GRANT SELECT ON api.video_model, api.image_model, api.model_stats TO partyplot_member;
+GRANT SELECT, INSERT, DELETE ON api.clip_element TO partyplot_member;
+GRANT INSERT ON api.image_job TO partyplot_member;
+GRANT UPDATE ON api.take, api.element_image TO partyplot_member;
 
 -- Functions --------------------------------------------------------------------------------------
 
@@ -353,19 +396,17 @@ DECLARE
   p    jsonb;
   id_  bigint;
 BEGIN
-  SELECT * INTO c FROM plot.clip x WHERE x.id = create_takes.clip_id FOR UPDATE;
+  SELECT * INTO c FROM plot.clip x WHERE x.id = create_takes.clip_id;
   IF c.id IS NULL THEN
     RAISE EXCEPTION 'There is no such clip' USING ERRCODE = 'no_data_found';
   END IF;
+  -- One numbering at a time per clip. Not a row lock: that would need the edit permission, not just generate.
+  PERFORM pg_advisory_xact_lock(c.id);  -- the only advisory lock in this database
   IF jsonb_typeof(picks) <> 'array' OR jsonb_array_length(picks) NOT BETWEEN 1 AND 3 THEN
     RAISE EXCEPTION 'Pick one to three models' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF btrim(c.prompt) = '' THEN
     RAISE EXCEPTION 'Write the clip''s prompt first' USING ERRCODE = 'invalid_parameter_value';
-  END IF;
-  IF NOT plot.has_storage() THEN
-    RAISE EXCEPTION 'This workspace has no storage yet: a superadmin sets it up under Storage'
-      USING ERRCODE = 'no_data_found';
   END IF;
   IF continue_from_previous AND NOT EXISTS (
        SELECT FROM plot.clip prev JOIN plot.take t ON t.clip_id = prev.id
@@ -388,7 +429,7 @@ BEGIN
 END $$;
 COMMENT ON FUNCTION api.create_takes(bigint, jsonb, boolean) IS
   'Queues a take of the clip for each picked model (one to three), numbered after its last take. Each one is paid for '
-  'when the worker sends it. continue_from_previous: start from the last frame of the previous clip''s kept take (or '
+  'when the worker sends it; plot.check_generation decides whether it may be queued at all. continue_from_previous: start from the last frame of the previous clip''s kept take (or '
   'its newest finished one).';
 
 CREATE FUNCTION api.retry_take(take_id bigint) RETURNS SETOF api.take
@@ -463,7 +504,7 @@ END $$;
 --             "clips": [{"number", "title", "duration", "prompt", "characters": ["Marta"],
 --                        "location": {"name", "description"} | null}]}
 CREATE FUNCTION api.import_script(series_id bigint, episode jsonb) RETURNS bigint
-LANGUAGE plpgsql SECURITY DEFINER
+LANGUAGE plpgsql
 SET search_path = pg_catalog, public
 AS $$
 #variable_conflict use_column
@@ -517,8 +558,7 @@ BEGIN
   RETURN ep;
 END $$;
 COMMENT ON FUNCTION api.import_script(bigint, jsonb) IS
-  'Imports a parsed script into a series and returns the episode id. SECURITY DEFINER only so that clips cut from a '
-  'revised draft can be removed: row security still holds it to the signed-in workspace.';
+  'Imports a parsed script into a series and returns the episode id (edit permission).';
 
 CREATE FUNCTION plot.upsert_element(series_id bigint, kind text, name text, description text) RETURNS bigint
 LANGUAGE sql
@@ -536,11 +576,12 @@ COMMENT ON FUNCTION plot.upsert_element(bigint, text, text, text) IS
 
 RESET ROLE;
 
-GRANT EXECUTE ON FUNCTION plot.current_email(), plot.has_storage(), plot.take_file_name(plot.take)
-  TO partyplot_editor, partyplot_worker;
+GRANT EXECUTE ON FUNCTION plot.take_file_name(plot.take), plot.spent_this_month(bigint, uuid)
+  TO partyplot_member, partyplot_worker;
+GRANT EXECUTE ON FUNCTION plot.upsert_element(bigint, text, text, text) TO partyplot_member;
 GRANT EXECUTE ON FUNCTION api.create_takes(bigint, jsonb, boolean), api.retry_take(bigint),
   api.set_clip_elements(bigint, bigint[]), api.set_primary_image(bigint), api.set_voice(bigint, text),
   api.add_element_image(bigint, text), api.import_script(bigint, jsonb)
-  TO partyplot_editor;
+  TO partyplot_member;
 
 COMMIT;

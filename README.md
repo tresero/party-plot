@@ -26,10 +26,23 @@ dev/test.sh                      # database tests
 (cd admin && npm install && npm test && npm run dev)     # http://localhost:5173
 ```
 
-The worker spends money: it only runs when you start it (`cd worker && npm start`) with `OPENROUTER_API_KEY` set.
-Its tests use a fake OpenRouter.
+The worker spends money: it sends what people queue, paid with the key saved in that workspace's Settings (the dev
+workspace has none). Its tests use a fake OpenRouter.
 
-## Roles
+## People and roles
 
-- **Superadmin**: everything in their workspace, plus accounts, workspaces and the storage settings.
-- **Editor**: makes series, imports scripts, generates and keeps takes. Cannot delete.
+Nobody signs up: people are invited to a workspace and sign in with a passkey. One person can be in several
+workspaces, with a role in each. A role is a set of permissions, and each workspace makes its own roles:
+
+| Permission | Allows |
+| --- | --- |
+| (none) | seeing the workspace's series, library, takes and people |
+| edit | series, scripts, clips and the library; keeping and rejecting takes; removing a clip with no takes yet |
+| generate | sending takes and library images to OpenRouter, within the person's monthly limit |
+| delete | deleting anything in the workspace |
+| members | inviting people, their roles and monthly limits, and the roles themselves |
+| settings | the workspace's name, its OpenRouter key and its bucket |
+
+A new workspace starts with Owner (everything), Editor (edit, generate) and Viewer (nothing). Each workspace pays
+with its own OpenRouter key and keeps its files in its own bucket. A platform admin runs the server: starts
+workspaces for other people, and turns off or deletes accounts and workspaces, without seeing inside them.

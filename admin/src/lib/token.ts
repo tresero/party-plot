@@ -12,16 +12,9 @@ export const b64urlToBytes = (s: string): Uint8Array => {
   return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
 };
 
-/** What the app's own token carries (auth_private.token_for in db/migrations/002-sign-in.sql). */
-export type Claims = {
-  sub?: string;
-  email?: string;
-  name?: string;
-  role?: "partyplot_editor" | "partyplot_superadmin";
-  workspace_id?: number;
-  workspace?: string;
-  exp?: number;
-};
+/** What the app's own token carries (auth_private.token_for in db/migrations/003-sign-in.sql): who and where only.
+ *  Everything else about the person comes from api.me. */
+export type Claims = { sub?: string; workspace_id?: number; exp?: number };
 
 /** The payload of a JWT, or null if it can't be read. The server checks signatures; this doesn't. */
 export const claimsOf = (token: string): Claims | null => {

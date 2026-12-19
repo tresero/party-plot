@@ -56,10 +56,6 @@ func (s PGStore) UserByInvite(ctx context.Context, token string) (*User, error) 
 	return s.user(ctx, "pk_user_by_invite", token)
 }
 
-func (s PGStore) UserByEmail(ctx context.Context, email string) (*User, error) {
-	return s.user(ctx, "pk_user_by_email", email)
-}
-
 func (s PGStore) UserByID(ctx context.Context, id [16]byte) (*User, error) {
 	return s.user(ctx, "pk_user_by_id", pgUUID(id))
 }

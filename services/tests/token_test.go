@@ -6,22 +6,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"partyplot/services/internal/token"
 )
 
 func TestVerifyToken(t *testing.T) {
 	now := time.Now()
-	good := signed(jwtKey, ours("ann@example.org", now.Add(time.Hour)))
-	if c, ok := token.Verify(jwtKey, good, now); !ok || c.Email != "ann@example.org" || c.Role != "partyplot_editor" {
+	good := signed(jwtKey, ours(annID, now.Add(time.Hour)))
+	if c, ok := token.Verify(jwtKey, good, now); !ok || c.UserID != annID {
 		t.Fatalf("good token: %+v %v", c, ok)
 	}
 	noneAlg := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + strings.Split(good, ".")[1] + "."
 	for name, tok := range map[string]string{
-		"expired":   signed(jwtKey, ours("ann@example.org", now.Add(-time.Second))),
-		"wrong key": signed([]byte("nope"), ours("ann@example.org", now.Add(time.Hour))),
+		"expired":   signed(jwtKey, ours(annID, now.Add(-time.Second))),
+		"wrong key": signed([]byte("nope"), ours(annID, now.Add(time.Hour))),
 		"alg none":  noneAlg,
-		"no email":  signed(jwtKey, map[string]any{"iss": "partyplot", "role": "editor", "exp": now.Add(time.Hour).Unix()}),
-		"not ours":  signed(jwtKey, map[string]any{"iss": "accounts.google.com", "email": "a@example.org", "role": "editor", "exp": now.Add(time.Hour).Unix()}),
+		"no sub":    signed(jwtKey, map[string]any{"iss": "partyplot", "exp": now.Add(time.Hour).Unix()}),
+		"bad sub":   signed(jwtKey, map[string]any{"iss": "partyplot", "sub": "ann@example.org", "exp": now.Add(time.Hour).Unix()}),
+		"not ours":  signed(jwtKey, map[string]any{"iss": "accounts.google.com", "sub": uuid.UUID(annID).String(), "exp": now.Add(time.Hour).Unix()}),
 		"two parts": "a.b",
 		"empty":     "",
 	} {
@@ -33,8 +36,8 @@ func TestVerifyToken(t *testing.T) {
 
 func TestBearer(t *testing.T) {
 	now := time.Now()
-	good := signed(jwtKey, ours("ann@example.org", now.Add(time.Hour)))
-	if c, ok := token.Bearer(jwtKey, "Bearer "+good, now); !ok || c.Email != "ann@example.org" {
+	good := signed(jwtKey, ours(annID, now.Add(time.Hour)))
+	if c, ok := token.Bearer(jwtKey, "Bearer "+good, now); !ok || c.UserID != annID {
 		t.Fatalf("bearer: %+v %v", c, ok)
 	}
 	if _, ok := token.Bearer(jwtKey, good, now); ok {

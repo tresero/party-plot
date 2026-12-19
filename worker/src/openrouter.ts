@@ -1,9 +1,10 @@
 // Thin client for OpenRouter's video and image APIs. Model differences are not hidden here; compile.ts decides what
-// each model gets.
+// each model gets. Every call is paid by the workspace it is for, with that workspace's own key.
 import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
+import { one } from './db.ts';
 
 // Tests point this at a fake server; the key is only ever sent to this origin or *.openrouter.ai.
 const ORIGIN = process.env.OPENROUTER_API_ORIGIN ?? 'https://openrouter.ai';
@@ -56,18 +57,18 @@ export class OpenRouterError extends Error {
   }
 }
 
-function key(): string {
-  const k = process.env.OPENROUTER_API_KEY;
-  if (!k || k.includes('...')) throw new Error('OPENROUTER_API_KEY is not set');
-  return k;
+async function key(ws: number): Promise<string> {
+  const r = await one<{ key: string | null }>('SELECT plot.openrouter_key_for($1) AS key', [ws]);
+  if (!r?.key) throw new Error('This workspace has no OpenRouter key: add it under Settings');
+  return r.key;
 }
 
 const ownHost = new URL(ORIGIN).host;
-async function call(url: string, init: RequestInit = {}): Promise<Response> {
+async function call(ws: number, url: string, init: RequestInit = {}): Promise<Response> {
   const u = new URL(url);
   // Never send the key anywhere but OpenRouter (content URLs can be on regional hosts).
   if (u.host !== ownHost && !u.hostname.endsWith('.openrouter.ai')) throw new Error(`Refusing non-OpenRouter URL ${url}`);
-  const headers: Record<string, string> = { Authorization: `Bearer ${key()}` };
+  const headers: Record<string, string> = { Authorization: `Bearer ${await key(ws)}` };
   if (init.body) headers['Content-Type'] = 'application/json';
   const res = await fetch(url, { ...init, headers });
   if (!res.ok) throw new OpenRouterError(res.status, await res.text());
@@ -94,17 +95,17 @@ export type VideoRequest = Record<string, unknown> & {
   frame_images?: { type: 'image_url'; image_url: { url: string }; frame_type: 'first_frame' | 'last_frame' }[];
 };
 
-export async function submitVideo(req: VideoRequest): Promise<Job> {
-  return (await (await call(`${ORIGIN}/api/v1/videos`, { method: 'POST', body: JSON.stringify(req) })).json()) as Job;
+export async function submitVideo(ws: number, req: VideoRequest): Promise<Job> {
+  return (await (await call(ws, `${ORIGIN}/api/v1/videos`, { method: 'POST', body: JSON.stringify(req) })).json()) as Job;
 }
 
-export async function pollVideo(jobId: string): Promise<Job> {
-  return (await (await call(`${ORIGIN}/api/v1/videos/${encodeURIComponent(jobId)}`)).json()) as Job;
+export async function pollVideo(ws: number, jobId: string): Promise<Job> {
+  return (await (await call(ws, `${ORIGIN}/api/v1/videos/${encodeURIComponent(jobId)}`)).json()) as Job;
 }
 
 // Use the URL exactly as returned: it carries the regional host and output index.
-export async function download(contentUrl: string, dest: string): Promise<void> {
-  const res = await call(contentUrl);
+export async function download(ws: number, contentUrl: string, dest: string): Promise<void> {
+  const res = await call(ws, contentUrl);
   if (!res.body) throw new Error('Empty download body');
   await pipeline(Readable.fromWeb(res.body as ReadableStream), createWriteStream(dest));
 }
@@ -112,9 +113,10 @@ export async function download(contentUrl: string, dest: string): Promise<void> 
 export type ImageRequest = { model: string; prompt: string; n?: number; aspect_ratio?: string; input_references?: Ref[] };
 
 export async function generateImages(
+  ws: number,
   req: ImageRequest,
 ): Promise<{ images: { bytes: Buffer; type: string }[]; cost: number | null }> {
-  const res = await call(`${ORIGIN}/api/v1/images`, {
+  const res = await call(ws, `${ORIGIN}/api/v1/images`, {
     method: 'POST',
     body: JSON.stringify({ ...req, response_format: 'b64_json' }),
   });

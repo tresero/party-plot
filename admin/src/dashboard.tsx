@@ -1,26 +1,37 @@
 // The home screen: the workspace's series, and what's missing before anything can be generated.
 import { Link } from "react-router-dom";
-import { useGetIdentity, useGetList } from "ra-core";
+import { useGetList, useGetOne } from "ra-core";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { useMe } from "@/lib/permissions";
 import { money } from "@/studio/models";
 
 export const Dashboard = () => {
-  const { data: identity } = useGetIdentity();
-  const superadmin = identity?.role === "partyplot_superadmin";
+  const { me, can } = useMe();
+  const { data: ws } = useGetOne("workspace", { id: me?.workspace_id }, { enabled: !!me?.workspace_id });
   const { data: series } = useGetList("series", { sort: { field: "updated_at", order: "DESC" }, pagination: { page: 1, perPage: 20 } });
-  const { data: storage, isPending } = useGetList("storage", { pagination: { page: 1, perPage: 1 } }, { enabled: superadmin });
+  if (me && !me.workspace_id) {
+    return (
+      <div className="flex flex-col gap-4 py-4">
+        <h1 className="text-xl font-semibold">Party Plot</h1>
+        <p className="text-sm text-muted-foreground">
+          You aren't in any workspace yet.{me.platform_admin ? " Start one under All workspaces." : " Ask its owner to invite you."}
+        </p>
+      </div>
+    );
+  }
+  const missing = ws ? [!ws.has_openrouter_key && "an OpenRouter key to pay for generations", !ws.has_storage && "a bucket to keep the files in"].filter(Boolean) : [];
   return (
     <div className="flex flex-col gap-4 py-4">
-      <h1 className="text-xl font-semibold">{identity?.workspace ?? "Party Plot"}</h1>
-      {superadmin && !isPending && !storage?.length && (
+      <h1 className="text-xl font-semibold">{ws?.name ?? "Party Plot"}</h1>
+      {missing.length > 0 && (
         <Card className="border-amber-500">
           <CardContent className="flex items-center justify-between gap-4 text-sm">
             <p>
-              Set up storage first: takes and library images go to this workspace's own S3 bucket. Nothing can be
-              generated until it has one.
+              Nothing can be generated until this workspace has {missing.join(" and ")}.
+              {can("settings") ? "" : " Someone who manages its settings can add them."}
             </p>
-            <Button render={<Link to="/storage" />}>Storage</Button>
+            {can("settings") && <Button render={<Link to="/settings" />}>Settings</Button>}
           </CardContent>
         </Card>
       )}
@@ -37,14 +48,16 @@ export const Dashboard = () => {
             </Card>
           </Link>
         ))}
-        <Link to="/series/create">
-          <Card className="border-dashed hover:border-primary">
-            <CardHeader>
-              <CardTitle>New series</CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm text-muted-foreground">Then import an episode's script.</CardContent>
-          </Card>
-        </Link>
+        {can("edit") && (
+          <Link to="/series/create">
+            <Card className="border-dashed hover:border-primary">
+              <CardHeader>
+                <CardTitle>New series</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-muted-foreground">Then import an episode's script.</CardContent>
+            </Card>
+          </Link>
+        )}
       </div>
     </div>
   );

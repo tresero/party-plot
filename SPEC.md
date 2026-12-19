@@ -39,20 +39,26 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   clips they appear in. Re-importing the same episode updates clips in place and keeps takes.
 - **Library** per series — characters, locations, props. Each has a description, reference
   images (uploaded, or generated from text via OpenRouter's image API, optionally matching
-  existing images), a primary image, and for characters an optional voice-sample link.
+  existing images), a primary image, and for characters an optional voice sample.
 - **Clips** — editable title and prompt, element chips to attach/detach, generate with 1–3
   models at once. Optional: start from the previous clip's last frame (ffmpeg) for clean cuts.
 - **Takes** — v1, v2, … per clip; keep/reject; "Again" re-runs the same request as a new version.
-- **Per-model requests** (`src/compile.ts`): target length snapped to what each model allows;
+- **Per-model requests** (`worker/src/compile.ts`): target length snapped to what each model allows;
   `generate_audio` only where the model lists it; reference-image budget per model (HappyWan
   50, others 4 until proven); voice links only to models that take audio; first frame only
   where supported; a reference legend appended to the prompt.
-- **Files laid out for Resolve**: `data/media/<series>/E03/E03-C02-v4-alibaba-happywan.mp4`.
+- **Files** go to each workspace's own S3-compatible bucket, named by their SHA-256, and are
+  read through presigned links. A take downloads as `E03-C02-v4-alibaba-happywan.mp4` for Resolve.
+- **Workspaces and people**: invite-only, passkey sign-in. A person can be in several workspaces with a role in
+  each; roles are made per workspace from a fixed list of permissions (edit, generate, delete, members, settings),
+  and each member can have a monthly spending limit. Each workspace brings its own OpenRouter key and bucket.
+  Platform admins start workspaces and manage accounts but never see inside a workspace they aren't in.
+  See README.md and `db/migrations/002-workspaces.sql`, `006-people.sql`.
 
 ## Data model
 
-`series → episodes → clips → takes`, plus `elements → element_images` and `clip_elements`.
-See `schema.sql`. `takes` is also the queue (`FOR UPDATE SKIP LOCKED`). A take records exactly
+`series → episodes → clips → takes`, plus `elements → element_images`, `clip_elements` and
+`image_jobs`, all kept per workspace by row security. See `db/migrations/`. `take` is also the queue (`FOR UPDATE SKIP LOCKED`). A take records exactly
 what was sent (prompt, params, inputs) and what came back (job id, cost, file).
 
 Persistence exists because generation is async and takes minutes: losing a `job_id` to a
@@ -70,8 +76,8 @@ GET  /api/v1/images/models          image models (public)
 POST /api/v1/images                 text/image → image, synchronous
 ```
 
-- Reference images can be base64 data URLs. **Audio and video references must be public
-  `https://` URLs** — hence voice samples are links, not uploads.
+- Reference images can be base64 data URLs. **Audio and video references must be `https://`
+  URLs**: voice samples are sent as presigned links to the workspace's bucket.
 - If both `frame_images` and `input_references` are sent, some models treat it as
   image-to-video and may ignore the references. Watch this with "start from previous clip".
 
@@ -90,8 +96,10 @@ Kling is not on OpenRouter.
 
 ## Stack
 
-TypeScript run directly by Node 24 (no build), `pg`, Postgres 17 in Docker, vanilla JS UI.
-No ORM, no queue library, no framework. Local only, bound to 127.0.0.1.
+Postgres 19 holds the rules (row security, presigning, the queue) and PostgREST serves it. The
+studio is React with Shadcn Admin Kit (ra-core). passkeyd (Go) signs people in. The worker is
+TypeScript run directly by Node, with `pg` and no framework. Self-hosted: one Linux server
+behind Caddy and Cloudflare (see `deploy/`), files in each workspace's own bucket.
 
 ## Conventions
 
@@ -110,7 +118,6 @@ Cost per *kept* take, by model. Quality judged by eye.
 - Storyboard frame per clip (image) before paying for video
 - Series-level visual style appended to library image prompts
 - Extend a take (`task: extend` / `previous_job_id`) instead of regenerating
-- Local voice files: needs somewhere public to host them (e.g. R2 signed URLs)
 - Export an episode's kept takes in order for Resolve
 
 ## Later — spin-offs (notes, not plans)
@@ -119,10 +126,6 @@ Cost per *kept* take, by model. Quality judged by eye.
   reference is the song. Same library/clips/takes core.
 - **Facebook/Meta ads** — product as a library element, variants instead of episodes,
   1:1 / 4:5 / 9:16 outputs, hook variants side by side.
-- **Subscription product** — needs everything currently out of scope: accounts and auth,
-  hosting, billing (e.g. Stripe), per-user spend limits (OpenRouter Management API keys per
-  customer, or resell credits with a margin), terms for generated content, and storage.
-  Worth deciding before the data model hardens: series would need an owner.
 
 ## Out (for now)
 
@@ -132,4 +135,4 @@ Cost per *kept* take, by model. Quality judged by eye.
 | Assembly, editing, subtitles | DaVinci Resolve |
 | Music | Suno, by hand (and the dramas are dialogue + foley only) |
 | Quality scoring | Human judgement |
-| Multi-user, auth, billing | Single user until the subscription question is decided |
+| Billing, a hosted service | Self-hosted: each install pays its own OpenRouter bill |

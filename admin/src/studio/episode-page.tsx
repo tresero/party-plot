@@ -1,6 +1,6 @@
 // An episode, clip by clip: who is in each clip, its prompt, and its takes (v1, v2, …) from up to three models at a
 // time, to watch side by side and keep or reject. Nothing is generated without a click and a confirmation that names
-// the rough cost.
+// the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
+import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { errorText, NativeSelect, pad } from "./common";
+import { DeleteButton, errorText, NativeSelect, pad, useConfirmSpend } from "./common";
 import { defaultResolution, estimate, money, snapDuration, sortModels, type VideoModel } from "./models";
 
 const MAX_PICKS = 3;
@@ -65,11 +66,13 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   const dp = useDataProvider<StudioDataProvider>();
   const notify = useNotify();
   const [update] = useUpdate();
+  const { can } = useMe();
+  const confirmSpend = useConfirmSpend();
   const judge = (kept: boolean) =>
     update("take", { id: take.id, data: { kept: take.kept === kept ? null : kept }, previousData: take },
       { onSuccess: onChanged, onError: (e) => notify(errorText(e, "Could not save"), { type: "error" }) });
   const again = async () => {
-    if (!window.confirm(`Make this take again on ${modelName}, as a new version? It is charged to your OpenRouter account.`)) return;
+    if (!confirmSpend(`Make this take again on ${modelName}, as a new version?`)) return;
     try {
       await dp.retryTake(take.id);
       onChanged();
@@ -101,20 +104,27 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
       <div className="flex gap-1">
         {take.status === "completed" && (
           <>
-            <Button size="xs" variant={take.kept === true ? "default" : "outline"} onClick={() => judge(true)} title="Keep">
-              <ThumbsUp />Keep
-            </Button>
-            <Button size="xs" variant={take.kept === false ? "secondary" : "outline"} onClick={() => judge(false)} title="Reject">
-              <ThumbsDown />
-            </Button>
+            {can("edit") && (
+              <>
+                <Button size="xs" variant={take.kept === true ? "default" : "outline"} onClick={() => judge(true)} title="Keep">
+                  <ThumbsUp />Keep
+                </Button>
+                <Button size="xs" variant={take.kept === false ? "secondary" : "outline"} onClick={() => judge(false)} title="Reject">
+                  <ThumbsDown />
+                </Button>
+              </>
+            )}
             <Button size="xs" variant="outline" render={<a href={take.download_url} />} title="Download">
               <Download />
             </Button>
           </>
         )}
-        <Button size="xs" variant="ghost" onClick={again} title="The same request again, as a new version">
-          <RotateCcw />Again
-        </Button>
+        {can("generate") && (
+          <Button size="xs" variant="ghost" onClick={again} title="The same request again, as a new version">
+            <RotateCcw />Again
+          </Button>
+        )}
+        <DeleteButton resource="take" record={take} what={`take v${take.version}`} onDeleted={onChanged} />
       </div>
     </div>
   );
@@ -128,8 +138,11 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
   const [update] = useUpdate();
   const [busy, setBusy] = useState(false);
   const [cont, setCont] = useState(false);
+  const { can } = useMe();
+  const edit = can("edit");
+  const confirmSpend = useConfirmSpend();
   const save = (field: string, value: unknown) => {
-    if (value !== clip[field]) update("clip", { id: clip.id, data: { [field]: value }, previousData: clip }, { onSuccess: onChanged });
+    if (edit && value !== clip[field]) update("clip", { id: clip.id, data: { [field]: value }, previousData: clip }, { onSuccess: onChanged });
   };
   const toggle = async (eid: number) => {
     const ids: number[] = clip.element_ids.includes(eid) ? clip.element_ids.filter((x: number) => x !== eid) : [...clip.element_ids, eid];
@@ -145,7 +158,7 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
   const total = costs.every((c) => c !== null) ? costs.reduce((a, b) => a! + b!, 0) : null;
   const generate = async () => {
     const what = picked.map(({ p, m }, i) => `${m!.name}${p.resolution ? ` ${p.resolution}` : ""} (${costs[i] === null ? "price unknown" : `≈ ${money(costs[i])}`})`);
-    if (!window.confirm(`Generate C${pad(clip.number)} on:\n\n${what.join("\n")}\n\nTotal ${total === null ? "unknown" : `≈ ${money(total)}`}, charged to your OpenRouter account.`)) return;
+    if (!confirmSpend(`Generate C${pad(clip.number)} on:\n\n${what.join("\n")}\n\nTotal ${total === null ? "unknown" : `≈ ${money(total)}`}.`)) return;
     setBusy(true);
     try {
       await dp.createTakes(clip.id, picked.map(({ p }) => p), cont);
@@ -161,18 +174,22 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center gap-3">
           <span className="font-mono text-sm text-muted-foreground">C{pad(clip.number)}</span>
-          <input defaultValue={clip.title} onBlur={(e) => save("title", e.target.value)} aria-label="Clip title"
+          <input defaultValue={clip.title} onBlur={(e) => save("title", e.target.value)} aria-label="Clip title" readOnly={!edit}
             className="min-w-0 flex-1 bg-transparent text-lg font-semibold outline-none" />
           <label className="flex items-center gap-1 text-sm text-muted-foreground">
             target
-            <input type="number" min={1} max={120} defaultValue={clip.duration ?? ""} aria-label="Target seconds"
+            <input type="number" min={1} max={120} defaultValue={clip.duration ?? ""} aria-label="Target seconds" readOnly={!edit}
               onBlur={(e) => save("duration", e.target.value ? Number(e.target.value) : null)}
               className="w-14 rounded border bg-background px-1" />s
           </label>
+          {/* Someone who edits can remove a clip nobody has generated yet; once it has takes, only someone who deletes. */}
+          <DeleteButton resource="clip" record={clip} what={`clip C${pad(clip.number)} and its takes`} onDeleted={onChanged}
+            allowed={can("delete") || (edit && !takes.length)} />
         </div>
         <div className="flex flex-wrap gap-1">
           {elements.length ? elements.map((el) => (
-            <button key={el.id} type="button" onClick={() => toggle(el.id)} title={`${el.kind}${el.image_url ? "" : " · no image yet"}`}
+            <button key={el.id} type="button" onClick={() => toggle(el.id)} disabled={!edit}
+              title={`${el.kind}${el.image_url ? "" : " · no image yet"}`}
               className={cn("flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-0.5 text-xs",
                 clip.element_ids.includes(el.id) ? "border-primary bg-primary/10" : "opacity-60")}>
               {el.image_url ? <img src={el.image_url} alt="" className="size-5 rounded-full object-cover" />
@@ -183,9 +200,10 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
         </div>
         <details>
           <summary className="cursor-pointer text-sm text-muted-foreground">Prompt</summary>
-          <Textarea defaultValue={clip.prompt} onBlur={(e) => save("prompt", e.target.value)} rows={10} className="mt-2 font-mono text-xs" />
+          <Textarea defaultValue={clip.prompt} onBlur={(e) => save("prompt", e.target.value)} rows={10} readOnly={!edit}
+            className="mt-2 font-mono text-xs" />
         </details>
-        <div className="flex flex-wrap items-center gap-3">
+        {can("generate") && <div className="flex flex-wrap items-center gap-3">
           <Button onClick={generate} disabled={busy || !picked.length}>
             Generate {picked.length > 1 ? `${picked.length} takes` : "take"}{total !== null ? ` · ≈ ${money(total)}` : ""}
           </Button>
@@ -198,7 +216,7 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
           <span className="text-xs text-muted-foreground">
             {picked.map(({ m }) => `${m!.name} ${snapDuration(m!.data, clip.duration) ?? "?"}s`).join(" · ")}
           </span>
-        </div>
+        </div>}
         {takes.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-2">
             {takes.map((t) => (
@@ -226,6 +244,7 @@ export const EpisodePage = () => {
   const { data: elements } = useGetList("element", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
   const { data: rawModels } = useGetList("video_model", { pagination: all, sort: { field: "name", order: "ASC" } });
   const models = sortModels((rawModels ?? []) as VideoModel[]);
+  const { can } = useMe();
   const [picks, setPicksState] = useState<Pick[]>(loadPicks);
   const setPicks = (p: Pick[]) => {
     setPicksState(p);
@@ -244,9 +263,11 @@ export const EpisodePage = () => {
         <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
       </div>
-      <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">
-        <ModelPicks models={models} picks={known} setPicks={setPicks} />
-      </div>
+      {can("generate") && (
+        <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">
+          <ModelPicks models={models} picks={known} setPicks={setPicks} />
+        </div>
+      )}
       {(clips ?? []).map((c) => (
         <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)} elements={elements ?? []}
           models={models} picks={known} onChanged={onChanged} />

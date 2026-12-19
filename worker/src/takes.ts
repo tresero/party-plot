@@ -114,7 +114,7 @@ export async function submitPending(): Promise<void> {
       continue;
     }
     try {
-      const job = await submitVideo(await toRequest(t, compiled));
+      const job = await submitVideo(t.workspace_id, await toRequest(t, compiled));
       await setTake(t.id, { job_id: job.id, status: 'in_progress' });
       console.log(`take ${t.id} (v${t.version}) sent to ${t.model} as ${job.id}`);
     } catch (err) {
@@ -139,7 +139,7 @@ async function finish(t: Take & { job_id: string }, url: string, cost: number | 
   const dir = await mkdtemp(join(tmpdir(), 'partyplot-'));
   try {
     const video = join(dir, 'take.mp4');
-    await download(url, video);
+    await download(t.workspace_id, url, video);
     const videoKey = await saveFile(t.workspace_id, video, 'video/mp4');
     let frameKey: string | null = null;
     try {
@@ -157,7 +157,7 @@ async function finish(t: Take & { job_id: string }, url: string, cost: number | 
 export async function pollInProgress(): Promise<void> {
   for (const t of await many<Take & { job_id: string }>(`SELECT * FROM plot.take WHERE status = 'in_progress' ORDER BY id`)) {
     try {
-      const job = await pollVideo(t.job_id);
+      const job = await pollVideo(t.workspace_id, t.job_id);
       const cost = job.usage?.cost ?? null;
       if (job.status === 'completed') {
         await finish(t, job.unsigned_urls![0], cost);

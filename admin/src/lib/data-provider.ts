@@ -37,18 +37,12 @@ const trimmed = (v: unknown) => (typeof v === "string" ? v.trim() : v);
 const trimAll = (fields: (d: Record<string, unknown>) => Record<string, unknown>) => (d: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(fields(d)).map(([k, v]) => [k, trimmed(v)]));
 
-/** The editable columns of api.users; passkeys and the dates are read-only. Email is stored lower case. */
-export const userFields = (d: Record<string, unknown>) => ({
-  ...only("role", "active")(d),
-  workspace_id: d.workspace_id ?? null,
-  email: typeof d.email === "string" ? d.email.trim().toLowerCase() : d.email,
-  name: typeof d.name === "string" ? d.name.trim() : "",
-});
-
-/** What can be written through each view; the rest is counted, computed or set by the worker. */
+/** What can be written through each view; the rest is counted, computed or set by the worker. People are added,
+ *  changed and removed through functions (api.invite_member and the rest), not views. */
 export const FIELDS: Record<string, (d: Record<string, unknown>) => Record<string, unknown>> = {
-  users: userFields,
   workspace: trimAll(only("name", "notes")),
+  account: only("platform_admin", "active"),
+  role: trimAll(only("name", "permissions")),
   series: trimAll(only("title", "aspect_ratio", "notes")),
   episode: trimAll(only("series_id", "number", "title")),
   clip: only("episode_id", "number", "title", "duration", "prompt"),
@@ -67,6 +61,8 @@ const rpc = async <T,>(name: string, body: unknown): Promise<T> => {
 };
 
 export type PasskeyInvite = { url: string; expires_at: string };
+/** Someone added to a workspace: a sign-in link when they have no passkey yet, none when they already sign in. */
+export type Added = { id: string; invite: PasskeyInvite | null };
 export type Pick = { model: string; resolution?: string };
 export type Storage = {
   endpoint: string; bucket: string; access_key_id: string; secret_access_key?: string; region: string; prefix: string;
@@ -83,7 +79,12 @@ export type ParsedEpisode = {
 };
 
 export type StudioDataProvider = DataProvider & {
-  createPasskeyInvite: (userId: string) => Promise<PasskeyInvite>;
+  inviteMember: (email: string, name: string, roleId: number, monthlyLimit: number | null) => Promise<Added>;
+  setMember: (userId: string, roleId: number, monthlyLimit: number | null) => Promise<void>;
+  removeMember: (userId: string) => Promise<void>;
+  memberInviteLink: (userId: string) => Promise<PasskeyInvite>;
+  createWorkspace: (name: string, ownerEmail: string, ownerName: string) => Promise<Added>;
+  accountInviteLink: (userId: string) => Promise<PasskeyInvite>;
   removePasskeys: (userId: string) => Promise<{ removed: number }>;
   /** Queues one take per pick (api.create_takes). Each is paid for when the worker sends it. */
   createTakes: (clipId: number, picks: Pick[], continueFromPrevious: boolean) => Promise<unknown[]>;
@@ -95,11 +96,21 @@ export type StudioDataProvider = DataProvider & {
   importScript: (seriesId: number, episode: ParsedEpisode) => Promise<number>;
   uploadUrl: (sha256: string, contentType: string) => Promise<{ key: string; url: string }>;
   setStorage: (s: Storage) => Promise<void>;
+  /** An empty key removes it. */
+  setOpenRouterKey: (key: string) => Promise<void>;
 };
 
 export const dataProvider: StudioDataProvider = {
   ...combineDataProviders((resource) => byResource[resource] ?? api),
-  createPasskeyInvite: (userId) => rpc("create_passkey_invite", { user_id: userId }),
+  inviteMember: (email, name, roleId, monthlyLimit) =>
+    rpc("invite_member", { email: email.trim(), name: name.trim(), role_id: roleId, monthly_limit: monthlyLimit }),
+  setMember: (userId, roleId, monthlyLimit) =>
+    rpc("set_member", { user_id: userId, role_id: roleId, monthly_limit: monthlyLimit }),
+  removeMember: (userId) => rpc("remove_member", { user_id: userId }),
+  memberInviteLink: (userId) => rpc("member_invite_link", { user_id: userId }),
+  createWorkspace: (name, ownerEmail, ownerName) =>
+    rpc("create_workspace", { name: name.trim(), owner_email: ownerEmail.trim(), owner_name: ownerName.trim() }),
+  accountInviteLink: (userId) => rpc("account_invite_link", { user_id: userId }),
   removePasskeys: (userId) => rpc("remove_passkeys", { user_id: userId }),
   createTakes: (clipId, picks, continueFromPrevious) =>
     rpc("create_takes", { clip_id: clipId, picks, continue_from_previous: continueFromPrevious }),
@@ -116,4 +127,5 @@ export const dataProvider: StudioDataProvider = {
       secret_access_key: s.secret_access_key?.trim() || null, region: s.region.trim() || "us-east-1",
       prefix: s.prefix.trim(), path_style: s.path_style,
     }),
+  setOpenRouterKey: (key) => rpc("set_openrouter_key", { api_key: key.trim() }),
 };

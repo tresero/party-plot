@@ -36,7 +36,7 @@ async function run(job: Job): Promise<void> {
       );
     }
   }
-  const { images, cost } = await generateImages(req);
+  const { images, cost } = await generateImages(job.workspace_id, req);
   if (!images.length) throw new Error('The model sent back no images');
   for (const img of images) {
     const key = await saveBytes(job.workspace_id, img.bytes, img.type);

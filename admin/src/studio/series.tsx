@@ -1,4 +1,5 @@
 // Series: the list, a new one, and a series' own page with its episodes, script import and cost per kept take.
+// Changing, importing and deleting follow the person's role (useMe).
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { required, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
@@ -8,24 +9,28 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
+import { useMe } from "@/lib/permissions";
 import { money } from "./models";
 import { parseScript } from "./script";
-import { pad, SeriesTabs } from "./common";
+import { DeleteButton, pad, SeriesTabs } from "./common";
 
 export const ASPECTS = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3", "21:9"].map((a) => ({ id: a, name: a }));
 
-export const SeriesList = () => (
-  <List sort={{ field: "updated_at", order: "DESC" }} perPage={50}>
-    <DataTable rowClick={(id) => `/series/${id}`} bulkActionButtons={false}>
-      <DataTable.Col source="title" />
-      <DataTable.Col source="aspect_ratio" label="Aspect" />
-      <DataTable.Col source="episodes">
-        <NumberField source="episodes" />
-      </DataTable.Col>
-      <DataTable.Col source="spent" render={(r) => money(r.spent)} />
-    </DataTable>
-  </List>
-);
+export const SeriesList = () => {
+  const { can } = useMe();
+  return (
+    <List sort={{ field: "updated_at", order: "DESC" }} perPage={50} actions={can("edit") ? undefined : false}>
+      <DataTable rowClick={(id) => `/series/${id}`} bulkActionButtons={false}>
+        <DataTable.Col source="title" />
+        <DataTable.Col source="aspect_ratio" label="Aspect" />
+        <DataTable.Col source="episodes">
+          <NumberField source="episodes" />
+        </DataTable.Col>
+        <DataTable.Col source="spent" render={(r) => money(r.spent)} />
+      </DataTable>
+    </List>
+  );
+};
 
 export const SeriesCreate = () => (
   <Create redirect={(_r: unknown, id: unknown) => `series/${id}`}>
@@ -133,26 +138,32 @@ const Stats = ({ seriesId }: { seriesId: number }) => {
 export const SeriesPage = () => {
   const id = Number(useParams().id);
   const { data: series, refetch } = useGetOne("series", { id });
-  const { data: episodes } = useGetList("episode", {
+  const { data: episodes, refetch: refetchEpisodes } = useGetList("episode", {
     filter: { series_id: id }, sort: { field: "number", order: "ASC" }, pagination: { page: 1, perPage: 500 },
   });
   const [update] = useUpdate();
+  const navigate = useNavigate();
+  const { can } = useMe();
+  const edit = can("edit");
   if (!series) return null;
   const save = (field: string) => (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) => {
-    if (e.target.value !== series[field]) {
+    if (edit && e.target.value !== series[field]) {
       update("series", { id, data: { [field]: e.target.value }, previousData: series }, { onSuccess: () => refetch() });
     }
   };
   return (
     <div className="flex flex-col gap-4 py-4">
       <div className="flex flex-wrap items-center gap-3">
-        <input defaultValue={series.title} onBlur={save("title")} aria-label="Title"
+        <input defaultValue={series.title} onBlur={save("title")} aria-label="Title" readOnly={!edit}
           className="min-w-0 flex-1 bg-transparent text-2xl font-semibold outline-none" />
         <select defaultValue={series.aspect_ratio} onBlur={save("aspect_ratio")} onChange={save("aspect_ratio") as never}
-          aria-label="Aspect ratio" className="rounded border bg-background px-2 py-1 text-sm">
+          aria-label="Aspect ratio" disabled={!edit} className="rounded border bg-background px-2 py-1 text-sm">
           {ASPECTS.map((a) => <option key={a.id}>{a.id}</option>)}
         </select>
         <span className="text-sm text-muted-foreground">spent {money(series.spent)}</span>
+        <DeleteButton resource="series" record={series}
+          what={`the series ${series.title}, with every episode, clip, take and library entry in it (the files stay in the bucket)`}
+          onDeleted={() => navigate("/series")} />
       </div>
       <SeriesTabs seriesId={id} active="episodes" />
       <Card>
@@ -167,16 +178,20 @@ export const SeriesPage = () => {
                     </td>
                     <td className="text-muted-foreground">{e.clips_kept} of {e.clips} clips kept</td>
                     <td className="text-right text-muted-foreground">{money(e.spent)}</td>
+                    <td className="w-8 text-right">
+                      <DeleteButton resource="episode" record={e} what={`episode ${e.number} and its clips and takes`}
+                        onDeleted={() => refetchEpisodes()} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : (
-            <p className="text-sm text-muted-foreground">No episodes yet: import a script below.</p>
+            <p className="text-sm text-muted-foreground">No episodes yet{edit ? ": import a script below" : ""}.</p>
           )}
         </CardContent>
       </Card>
-      <ImportScript seriesId={id} />
+      {edit && <ImportScript seriesId={id} />}
       <Stats seriesId={id} />
     </div>
   );

@@ -1,4 +1,4 @@
-// Sign-in page: passkeys only. A new person gets an invite link from the superadmin (Users screen).
+// Sign-in page: passkeys only. A new person gets a link when they are invited to a workspace (People).
 import { useState } from "react";
 import { useLogin } from "ra-core";
 import { Button } from "@/components/ui/button";

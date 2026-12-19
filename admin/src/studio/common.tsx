@@ -1,6 +1,11 @@
 // Small pieces the studio pages share.
 import { Link } from "react-router-dom";
+import { useDelete, useGetOne, useNotify, type Identifier } from "ra-core";
+import { Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import { money } from "./models";
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -23,3 +28,34 @@ export const SeriesTabs = ({ seriesId, active }: { seriesId: number; active: "ep
 export const NativeSelect = ({ className, ...props }: React.ComponentProps<"select">) => (
   <select {...props} className={cn("h-8 rounded-md border bg-background px-2 text-sm", className)} />
 );
+
+/** Deletes a record after asking; shown only when allowed (by default: the person's role has the delete
+ *  permission). what names it in the question, e.g. "the take v3". */
+export const DeleteButton = ({ resource, record, what, allowed, onDeleted }: {
+  resource: string; record: Record<string, unknown>; what: string; allowed?: boolean; onDeleted: () => void;
+}) => {
+  const { can } = useMe();
+  const notify = useNotify();
+  const [remove, { isPending }] = useDelete();
+  if (!(allowed ?? can("delete"))) return null;
+  const go = () => {
+    if (!window.confirm(`Delete ${what}? This can't be undone.`)) return;
+    remove(resource, { id: record.id as Identifier, previousData: record },
+      { onSuccess: onDeleted, onError: (e) => notify(errorText(e, "Could not delete it"), { type: "error" }) });
+  };
+  return (
+    <Button size="xs" variant="ghost" onClick={go} disabled={isPending} title={`Delete ${what}`} aria-label={`Delete ${what}`}>
+      <Trash2 />
+    </Button>
+  );
+};
+
+/** Asks before anything is sent to OpenRouter: what it is and roughly what it costs, and how much of the person's
+ *  monthly limit is spent (api.member), if they have one. */
+export const useConfirmSpend = () => {
+  const { me } = useMe();
+  const { data: mine } = useGetOne("member", { id: me?.id }, { enabled: !!me });
+  const limit = mine?.monthly_limit == null ? ""
+    : ` You have spent ${money(mine.spent_this_month)} of your ${money(mine.monthly_limit)} this month.`;
+  return (what: string) => window.confirm(`${what}\n\nIt is paid with this workspace's OpenRouter key.${limit}`);
+};

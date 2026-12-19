@@ -1,5 +1,5 @@
 // Tests for passkeyd: full passkey ceremonies with a virtual authenticator against an in-memory store.
-// The database functions behind the real store are tested in db/tests/003-passkeys.sql.
+// The database functions behind the real store are tested in db/tests/002-sign-in.sql.
 package tests
 
 import (
@@ -20,6 +20,7 @@ import (
 
 	vw "github.com/descope/virtualwebauthn"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/google/uuid"
 
 	"partyplot/services/internal/passkeyd"
 )
@@ -83,17 +84,6 @@ func (s *fakeStore) UserByInvite(_ context.Context, token string) (*passkeyd.Use
 		return nil, passkeyd.ErrNotFound
 	}
 	return s.withCreds(id)
-}
-
-func (s *fakeStore) UserByEmail(_ context.Context, email string) (*passkeyd.User, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, u := range s.users {
-		if u.Email == strings.ToLower(email) {
-			return s.withCreds(id)
-		}
-	}
-	return nil, passkeyd.ErrNotFound
 }
 
 func (s *fakeStore) UserByID(_ context.Context, id [16]byte) (*passkeyd.User, error) {
@@ -234,8 +224,8 @@ func signed(key []byte, claims map[string]any) string {
 	return seg + "." + enc.EncodeToString(m.Sum(nil))
 }
 
-func ours(email string, exp time.Time) map[string]any {
-	return map[string]any{"iss": "partyplot", "email": email, "role": "partyplot_editor", "exp": exp.Unix()}
+func ours(id [16]byte, exp time.Time) map[string]any {
+	return map[string]any{"iss": "partyplot", "sub": uuid.UUID(id).String(), "role": "partyplot_member", "exp": exp.Unix()}
 }
 
 // ---- ceremonies -----------------------------------------------------------------------------
@@ -291,7 +281,7 @@ func TestSignedInUserAddsPasskey(t *testing.T) {
 	ts := newServer(t, store)
 	a := vw.NewAuthenticator()
 	c := vw.NewCredential(vw.KeyTypeEC2)
-	r := register(t, ts, &a, c, rp, map[string]string{}, signed(jwtKey, ours("ed@example.org", time.Now().Add(time.Hour))))
+	r := register(t, ts, &a, c, rp, map[string]string{}, signed(jwtKey, ours(edID, time.Now().Add(time.Hour))))
 	if r.status != http.StatusOK || r.body["token"] != "T:ed@example.org" {
 		t.Fatalf("got %d %v", r.status, r.body)
 	}
@@ -303,9 +293,9 @@ func TestSignedInUserAddsPasskey(t *testing.T) {
 func TestBadSessionTokensAreRefused(t *testing.T) {
 	ts := newServer(t, newStore())
 	for name, tok := range map[string]string{
-		"expired":     signed(jwtKey, ours("ed@example.org", time.Now().Add(-time.Minute))),
-		"forged":      signed([]byte("other-key"), ours("ed@example.org", time.Now().Add(time.Hour))),
-		"google":      signed(jwtKey, map[string]any{"iss": "https://accounts.google.com", "email": "ed@example.org", "exp": time.Now().Add(time.Hour).Unix()}),
+		"expired":     signed(jwtKey, ours(edID, time.Now().Add(-time.Minute))),
+		"forged":      signed([]byte("other-key"), ours(edID, time.Now().Add(time.Hour))),
+		"google":      signed(jwtKey, map[string]any{"iss": "https://accounts.google.com", "sub": uuid.UUID(edID).String(), "exp": time.Now().Add(time.Hour).Unix()}),
 		"not a token": "abc",
 	} {
 		if r := post(t, ts.URL+"/register/begin", map[string]string{}, tok); r.status != http.StatusUnauthorized {

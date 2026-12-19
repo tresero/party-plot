@@ -66,7 +66,6 @@ func (u *User) WebAuthnDisplayName() string {
 // Store keeps users, invites and passkeys. Its sign-in methods return the token reply as JSON.
 type Store interface {
 	UserByInvite(ctx context.Context, token string) (*User, error)
-	UserByEmail(ctx context.Context, email string) (*User, error)
 	UserByID(ctx context.Context, id [16]byte) (*User, error)
 	Credential(ctx context.Context, credID []byte) (owner [16]byte, cred webauthn.Credential, err error)
 	// AddPasskey saves a new passkey; with an invite, the invite must belong to the user and is used up.
@@ -190,7 +189,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusUnauthorized, "Please sign in again", nil)
 			return
 		}
-		u, err = s.store.UserByEmail(ctx, claims.Email)
+		u, err = s.store.UserByID(ctx, claims.UserID)
 		if errors.Is(err, ErrNotFound) {
 			fail(w, http.StatusForbidden, "This account is not active", nil)
 			return

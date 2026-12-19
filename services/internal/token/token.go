@@ -1,5 +1,5 @@
 // Package token checks the app's own 8-hour HS256 tokens (made by auth_private.token_for in the
-// database), for the Go services that act for a signed-in editor.
+// database), for the Go services that act for a signed-in person.
 package token
 
 import (
@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
-// Claims are the parts of a token the services use.
+// Claims are the parts of a token the services use: who is signed in (the token's sub).
 type Claims struct {
-	Email string `json:"email"`
-	Role  string `json:"role"` // partyplot_editor or partyplot_superadmin
+	UserID [16]byte
 }
 
 // Verify checks the signature, issuer and expiry of one of the site's own tokens.
@@ -42,14 +43,18 @@ func Verify(key []byte, tok string, now time.Time) (Claims, bool) {
 		return Claims{}, false
 	}
 	var c struct {
-		Claims
+		Sub string `json:"sub"`
 		Iss string `json:"iss"`
 		Exp int64  `json:"exp"`
 	}
-	if json.Unmarshal(payload, &c) != nil || c.Iss != "partyplot" || c.Email == "" || now.Unix() >= c.Exp {
+	if json.Unmarshal(payload, &c) != nil || c.Iss != "partyplot" || now.Unix() >= c.Exp {
 		return Claims{}, false
 	}
-	return c.Claims, true
+	id, err := uuid.Parse(c.Sub)
+	if err != nil {
+		return Claims{}, false
+	}
+	return Claims{UserID: id}, true
 }
 
 // Bearer checks an Authorization header ("Bearer <token>").

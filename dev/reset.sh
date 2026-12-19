@@ -1,6 +1,7 @@
 #!/bin/bash
-# Rebuild the local dev database `partyplot` from db/migrations, with one workspace (Dev), a superadmin
-# (dev@example.com), and storage in the local S3 store (bucket `partyplot`). Everything in it is lost.
+# Rebuild the local dev database `partyplot` from db/migrations, with one workspace (Dev) owned by a platform admin
+# (dev@example.com) and storage in the local S3 store (bucket `partyplot`). Everything in it is lost. It has no
+# OpenRouter key, so nothing can be generated (and paid for) until one is entered under Settings.
 # Start the containers first: docker compose -f dev/docker-compose.yml up -d --build
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,10 +18,6 @@ ALTER ROLE partyplot_authenticator PASSWORD 'dev';
 ALTER ROLE partyplot_passkey PASSWORD 'dev';
 ALTER ROLE partyplot_worker PASSWORD 'dev';
 UPDATE auth_private.settings SET value = 'http://localhost:5173' WHERE key = 'site_url';
-INSERT INTO plot.workspace (name) VALUES ('Dev');
-SELECT auth_private.set_user('dev@example.com', 'Dev', 'superadmin', 'Dev');
-INSERT INTO plot.storage (workspace_id, endpoint, bucket, path_style, access_key_id, secret_access_key)
-  SELECT id, 'http://localhost:9010', 'partyplot', true, 'devkey', 'devsecret123' FROM plot.workspace WHERE name = 'Dev';
 SQL
 
 s3() { curl -s -o /dev/null --aws-sigv4 "aws:amz:us-east-1:s3" --user devkey:devsecret123 "$@"; }
@@ -31,5 +28,7 @@ s3 -X PUT -H "Content-MD5: $(openssl md5 -binary dev-bucket-cors.xml | base64)" 
 docker restart partyplot-dev-api-1 > /dev/null 2>&1 || true
 
 echo "Sign-in link for dev@example.com (24 hours):"
-pg psql -X -At -d partyplot -c \
-  "SELECT auth_private.invite(id, 'reset') ->> 'url' FROM auth_private.users WHERE email = 'dev@example.com'"
+pg psql -X -q -At -v ON_ERROR_STOP=1 -d partyplot \
+  -c "SELECT auth_private.first_account('dev@example.com', 'Dev', 'Dev') ->> 'url'" \
+  -c "INSERT INTO plot.storage (workspace_id, endpoint, bucket, path_style, access_key_id, secret_access_key)
+        SELECT id, 'http://localhost:9010', 'partyplot', true, 'devkey', 'devsecret123' FROM plot.workspace"

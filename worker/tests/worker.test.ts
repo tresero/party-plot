@@ -33,7 +33,7 @@ const fake = createServer(async (req, res) => {
   const json = (v: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(v));
   if (req.url === '/api/v1/videos/models') return res.end(fixture('video-models.json'));
   if (req.url === '/api/v1/images/models') return res.end(fixture('image-models.json'));
-  if (req.headers.authorization !== 'Bearer fake-key') return res.writeHead(401).end('no key');
+  if (req.headers.authorization !== `Bearer ${KEY}`) return res.writeHead(401).end("not this workspace's key");
   if (req.method === 'POST' && req.url === '/api/v1/videos') {
     sent.push({ path: req.url, body: await body(req) });
     return json({ id: `job-${++jobs}`, status: 'pending' });
@@ -48,10 +48,12 @@ const fake = createServer(async (req, res) => {
   res.writeHead(404).end();
 });
 let origin = '';
+const KEY = 'sk-or-v1-worker-test-0123456789';
 
 const admin = new pg.Client({ connectionString: ADMIN });
 let up = true;
 let ws = 0;
+let person = '';
 let w: {
   submitPending: () => Promise<void>;
   pollInProgress: () => Promise<void>;
@@ -74,7 +76,6 @@ before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   origin = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
   process.env.OPENROUTER_API_ORIGIN = origin;
-  process.env.OPENROUTER_API_KEY = 'fake-key';
   const takes = await import('../src/takes.ts');
   const images = await import('../src/images.ts');
   const models = await import('../src/models.ts');
@@ -82,18 +83,21 @@ before(async () => {
   const db = await import('../src/db.ts');
   w = { ...takes, ...images, ...models, ...storage, pool: db.pool };
 
-  [{ id: ws }] = await q(`INSERT INTO plot.workspace (name) VALUES ('worker test ' || gen_random_uuid()) RETURNING id`);
+  // Someone who may generate, in a workspace of their own with a bucket and an OpenRouter key; this connection acts
+  // as them, the way PostgREST does, so the database's checks on queuing work apply.
+  [{ id: person }] = await q(`SELECT auth_private.account('worker-test-' || gen_random_uuid() || '@example.com', 'Test') AS id`);
+  [{ id: ws }] = await q(`SELECT plot.add_workspace('worker test', $1) AS id`, [person]);
   await q(`INSERT INTO plot.storage (workspace_id, endpoint, bucket, path_style, access_key_id, secret_access_key, prefix)
            VALUES ($1, 'http://localhost:9010', 'partyplot', true, 'devkey', 'devsecret123', 'worker-test/')`, [ws]);
+  await q(`INSERT INTO plot.openrouter_key (workspace_id, api_key) VALUES ($1, $2)`, [ws, KEY]);
+  await q(`SELECT set_config('request.jwt.claims', $1, false)`,
+    [JSON.stringify({ iss: 'partyplot', sub: person, role: 'partyplot_member', workspace_id: ws })]);
 });
 
 after(async () => {
   if (!up) return;
-  if (ws) {
-    await q(`DELETE FROM plot.series WHERE workspace_id = $1`, [ws]);
-    await q(`DELETE FROM plot.storage WHERE workspace_id = $1`, [ws]);
-    await q(`DELETE FROM plot.workspace WHERE id = $1`, [ws]);
-  }
+  if (ws) await q(`DELETE FROM plot.workspace WHERE id = $1`, [ws]);
+  if (person) await q(`DELETE FROM auth_private.users WHERE id = $1`, [person]);
   await admin.end();
   await w?.pool.end();
   fake.close();

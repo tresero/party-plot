@@ -3,6 +3,9 @@
 --   CREATE ROLE partyplot_owner NOLOGIN;  CREATE DATABASE partyplot OWNER partyplot_owner;
 -- Roles belong to the whole Postgres server, which also runs other apps, so every role here starts with partyplot_.
 -- Passwords for the login roles are set by the deploy step, not here.
+--
+-- Everyone signed in is partyplot_member. What a person may do is not a database role: it is their role in the
+-- workspace they work in (002-workspaces.sql), checked by row security with plot.can().
 
 BEGIN;
 
@@ -10,8 +13,7 @@ DO $$
 DECLARE
   r text;
 BEGIN
-  FOREACH r IN ARRAY ARRAY['partyplot_owner', 'partyplot_anon', 'partyplot_editor', 'partyplot_superadmin',
-                           'partyplot_key_reader'] LOOP
+  FOREACH r IN ARRAY ARRAY['partyplot_owner', 'partyplot_anon', 'partyplot_member', 'partyplot_key_reader'] LOOP
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I NOLOGIN', r);
     END IF;
@@ -27,9 +29,7 @@ BEGIN
   END IF;
 END $$;
 
--- The superadmin can do everything an editor can, plus delete and manage users, workspaces and storage.
-GRANT partyplot_editor TO partyplot_superadmin;
-GRANT partyplot_anon, partyplot_editor, partyplot_superadmin TO partyplot_authenticator;
+GRANT partyplot_anon, partyplot_member TO partyplot_authenticator;
 
 DO $$
 BEGIN
@@ -44,11 +44,11 @@ CREATE SCHEMA plot AUTHORIZATION partyplot_owner;
 CREATE SCHEMA api AUTHORIZATION partyplot_owner;
 CREATE SCHEMA auth_private AUTHORIZATION partyplot_owner;
 COMMENT ON SCHEMA plot IS 'Tables, constraints and triggers. Not published.';
-COMMENT ON SCHEMA api IS 'What PostgREST publishes: views over plot (security_invoker) and RPC functions.';
+COMMENT ON SCHEMA api IS 'What PostgREST publishes: views over plot and RPC functions.';
 COMMENT ON SCHEMA auth_private IS 'Sign-in accounts, passkeys and settings. Never published.';
 
-GRANT USAGE ON SCHEMA api TO partyplot_anon, partyplot_editor;
-GRANT USAGE ON SCHEMA plot TO partyplot_editor, partyplot_worker;
+GRANT USAGE ON SCHEMA api TO partyplot_anon, partyplot_member;
+GRANT USAGE ON SCHEMA plot TO partyplot_member, partyplot_worker;
 GRANT USAGE ON SCHEMA auth_private TO partyplot_passkey;
 
 -- Functions are executable by everyone by default; each one is granted on purpose instead.

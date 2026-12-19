@@ -1,7 +1,7 @@
 // Party Plot's worker. Wakes when the admin queues work (NOTIFY partyplot_work) and every 15 seconds to follow
 // running takes; refreshes OpenRouter's model lists hourly. It only ever sends what a person queued.
 //   PARTYPLOT_DB          Postgres as partyplot_worker (see db.ts)
-//   OPENROUTER_API_KEY    the OpenRouter key that pays for generations
+// Each workspace pays with its own OpenRouter key, set under Settings; the worker has none of its own.
 import pg from 'pg';
 import { message, pool } from './db.ts';
 import { recoverInterruptedImages, runImageJobs } from './images.ts';

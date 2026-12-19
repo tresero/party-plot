@@ -1,5 +1,6 @@
 // A series' library: its characters, locations and props, each with reference images (uploaded, or generated from
-// text) and, for characters, an optional voice sample. The primary image goes first to every model.
+// text) and, for characters, an optional voice sample. The primary image goes first to every model. What each person
+// can change, generate or delete follows their role (useMe).
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
@@ -9,9 +10,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
+import { useMe } from "@/lib/permissions";
 import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
-import { errorText, NativeSelect, SeriesTabs } from "./common";
+import { DeleteButton, errorText, NativeSelect, SeriesTabs, useConfirmSpend } from "./common";
 import { money } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -32,13 +34,14 @@ const GenerateImages = ({ element, aspect, models, hasImages, onQueued }: {
 }) => {
   const notify = useNotify();
   const [create] = useCreate();
+  const confirmSpend = useConfirmSpend();
   const [prompt, setPrompt] = useState(`${element.description}\n\n${SUFFIX[element.kind]}`.trim());
   const [model, setModel] = useState(localStorage.getItem(IMAGE_MODEL_KEY) ?? DEFAULT_IMAGE_MODEL);
   const [ratio, setRatio] = useState(element.kind === "location" ? aspect : "3:4");
   const [n, setN] = useState(1);
   const [useExisting, setUseExisting] = useState(false);
   const go = () => {
-    if (!window.confirm(`Generate ${n} image${n > 1 ? "s" : ""} of ${element.name} on ${model}? It is charged to your OpenRouter account.`)) return;
+    if (!confirmSpend(`Generate ${n} image${n > 1 ? "s" : ""} of ${element.name} on ${model}?`)) return;
     localStorage.setItem(IMAGE_MODEL_KEY, model);
     create("image_job", { data: { element_id: element.id, model, prompt, aspect_ratio: ratio, n, use_existing: useExisting } },
       { onSuccess: onQueued, onError: (e) => notify(errorText(e, "Could not queue it"), { type: "error" }) });
@@ -77,8 +80,10 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
   const notify = useNotify();
   const [update] = useUpdate();
   const [busy, setBusy] = useState(false);
+  const { can } = useMe();
+  const edit = can("edit");
   const save = (field: string, value: string) => {
-    if (value !== element[field]) {
+    if (edit && value !== element[field]) {
       update("element", { id: element.id, data: { [field]: value }, previousData: element },
         { onSuccess: onChanged, onError: (e) => notify(errorText(e, "Could not save"), { type: "error" }) });
     }
@@ -112,18 +117,25 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
   return (
     <Card>
       <CardContent className="flex flex-col gap-2">
-        <input defaultValue={element.name} onBlur={(e) => save("name", e.target.value)} aria-label="Name"
-          className="bg-transparent font-semibold outline-none" />
-        <Textarea defaultValue={element.description} onBlur={(e) => save("description", e.target.value)} rows={3}
+        <div className="flex items-center">
+          <input defaultValue={element.name} onBlur={(e) => save("name", e.target.value)} aria-label="Name" readOnly={!edit}
+            className="min-w-0 flex-1 bg-transparent font-semibold outline-none" />
+          <DeleteButton resource="element" record={element} what={`${element.name} and their images`} onDeleted={onChanged} />
+        </div>
+        <Textarea defaultValue={element.description} onBlur={(e) => save("description", e.target.value)} rows={3} readOnly={!edit}
           placeholder="Description: from the script's cast list, or your own" className="text-xs" />
         <div className="flex flex-wrap gap-2">
           {images.map((i) => (
-            <button key={i.id} type="button" title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : " · make primary"}`}
-              onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
-              className={cn("relative size-20 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
-              <img src={i.url} alt="" className="size-full object-cover" />
-              {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
-            </button>
+            <div key={i.id} className="flex flex-col items-center">
+              <button type="button" disabled={!edit}
+                title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : edit ? " · make primary" : ""}`}
+                onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
+                className={cn("relative size-20 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
+                <img src={i.url} alt="" className="size-full object-cover" />
+                {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
+              </button>
+              <DeleteButton resource="element_image" record={i} what="this image" onDeleted={onChanged} />
+            </div>
           ))}
           {open.map((j) => (
             <div key={j.id} className="flex size-20 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
@@ -134,21 +146,27 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
         </div>
         {failed.map((j) => <p key={j.id} className="text-xs text-destructive">Last generation failed: {j.error}</p>)}
         {spent > 0 && <p className="text-xs text-muted-foreground">Images so far: {money(spent)}</p>}
-        <label className="text-sm">
-          <span className="cursor-pointer text-muted-foreground underline">Upload images…</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={upload} disabled={busy} />
-        </label>
-        <GenerateImages element={element} aspect={aspect} models={imageModels} hasImages={images.length > 0} onQueued={onChanged} />
-        {element.kind === "character" && (
+        {edit && (
+          <label className="text-sm">
+            <span className="cursor-pointer text-muted-foreground underline">Upload images…</span>
+            <input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={upload} disabled={busy} />
+          </label>
+        )}
+        {can("generate") && (
+          <GenerateImages element={element} aspect={aspect} models={imageModels} hasImages={images.length > 0} onQueued={onChanged} />
+        )}
+        {element.kind === "character" && (edit || element.voice_key) && (
           <details open={!!element.voice_key}>
             <summary className="cursor-pointer text-sm text-muted-foreground">Voice sample (optional)</summary>
             <div className="mt-2 flex flex-col gap-1">
               {element.voice_url && <audio src={element.voice_url} controls className="w-full" />}
-              <label className="text-sm">
-                <span className="cursor-pointer text-muted-foreground underline">{element.voice_key ? "Replace…" : "Upload…"}</span>
-                <input type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac" hidden onChange={uploadVoice} disabled={busy} />
-              </label>
-              {element.voice_key && (
+              {edit && (
+                <label className="text-sm">
+                  <span className="cursor-pointer text-muted-foreground underline">{element.voice_key ? "Replace…" : "Upload…"}</span>
+                  <input type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac" hidden onChange={uploadVoice} disabled={busy} />
+                </label>
+              )}
+              {edit && element.voice_key && (
                 <button type="button" className="self-start text-xs text-muted-foreground underline"
                   onClick={() => run("Could not save", () => dp.setVoice(element.id, null))}>Remove</button>
               )}
@@ -189,6 +207,7 @@ export const LibraryPage = () => {
     { refetchInterval: (q) => ((q.state.data as { data?: Rec[] } | undefined)?.data?.some((j) => j.status === "pending" || j.status === "running") ? 5_000 : false) },
   );
   const { data: imageModels } = useGetList("image_model", { sort: { field: "name", order: "ASC" }, pagination: all });
+  const { can } = useMe();
   const [lastOpen, setLastOpen] = useState(0);
   const openJobs = (jobs ?? []).filter((j) => j.status === "pending" || j.status === "running").length;
   if (openJobs !== lastOpen) {
@@ -216,7 +235,7 @@ export const LibraryPage = () => {
                 jobs={(jobs ?? []).filter((j) => j.element_id === e.id)} onChanged={refetch} />
             ))}
           </div>
-          <AddElement seriesId={id} kind={kind} onAdded={refetch} />
+          {can("edit") && <AddElement seriesId={id} kind={kind} onAdded={refetch} />}
         </section>
       ))}
     </div>

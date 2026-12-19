@@ -18,7 +18,7 @@ Files never touch the server: each workspace sets its own S3-compatible bucket o
 | --- | --- | --- |
 | `/etc/partyplot/jwt.key` | HS256 key that signs and checks tokens (no trailing newline) | `640 root:postgres` |
 | `/etc/partyplot/passkey.env` | passkeyd settings (from `config/passkey.env`, no secrets) | `640 root:partyplot_passkey` |
-| `/etc/partyplot/worker.env` | the OpenRouter key and the database address | `640 root:partyplot_worker` |
+| `/etc/partyplot/worker.env` | the database address (each workspace's OpenRouter key is in the database) | `640 root:partyplot_worker` |
 | `/etc/postgrest/partyplot.conf` | PostgREST settings with `partyplot_authenticator`'s password | `600 postgrest` |
 
 ## First install
@@ -33,7 +33,7 @@ apt install ffmpeg
 mkdir -p /etc/partyplot && openssl rand -base64 48 | tr -d '\n' > /etc/partyplot/jwt.key
 chown root:postgres /etc/partyplot/jwt.key && chmod 640 /etc/partyplot/jwt.key
 cp deploy/config/passkey.env /etc/partyplot/ && chown root:partyplot_passkey /etc/partyplot/passkey.env && chmod 640 /etc/partyplot/passkey.env
-cp deploy/config/worker.env.example /etc/partyplot/worker.env   # then put the OpenRouter key in it
+cp deploy/config/worker.env.example /etc/partyplot/worker.env
 chown root:partyplot_worker /etc/partyplot/worker.env && chmod 640 /etc/partyplot/worker.env
 
 # Database.
@@ -68,16 +68,15 @@ The first certificate cannot be had through the proxy. Once only:
    ```
 3. Set the record back to proxied. Renewals then work through Cloudflare.
 
-## The first workspace and account
+## The first account
 
 ```bash
-sudo -u postgres psql -d partyplot -c "INSERT INTO plot.workspace (name) VALUES ('Studio')"
-sudo -u postgres psql -d partyplot -c "SELECT auth_private.set_user('EMAIL', 'Your Name', 'superadmin', 'Studio')"
-sudo -u postgres psql -d partyplot -Atc "SELECT auth_private.invite(id, 'psql') ->> 'url' FROM auth_private.users WHERE email = lower('EMAIL')"
+sudo -u postgres psql -d partyplot -Atc "SELECT auth_private.first_account('EMAIL', 'Your Name', 'Studio') ->> 'url'"
 ```
 
-Open the link (good once, for 24 hours) and create a passkey. Then, on the Storage screen, enter the workspace's
-bucket and press Test upload. Later accounts are made on the Users screen.
+This makes you a platform admin and the Owner of a workspace called Studio, and prints a sign-in link. Open it (good
+once, for 24 hours) and create a passkey. Then, under Settings, save the workspace's OpenRouter key and its bucket
+(press Test upload). Invite your team under People; start a workspace for someone else under All workspaces.
 
 ## Updating
 

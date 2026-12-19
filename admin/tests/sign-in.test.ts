@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inviteTokenFrom } from "@/invite-page";
-import { FIELDS, userFields } from "@/lib/data-provider";
+import { FIELDS } from "@/lib/data-provider";
 import { claimsOf } from "@/lib/token";
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -10,15 +10,10 @@ describe("sign-in pieces", () => {
     expect(inviteTokenFrom("#/passkey-invite?token=abc_DEF-1")).toBe("abc_DEF-1");
     expect(inviteTokenFrom("#/users")).toBeNull();
   });
-  it("reads a token's workspace", () => {
-    const token = `${b64({ alg: "HS256" })}.${b64({ workspace: "Studio", workspace_id: 2 })}.sig`;
-    expect(claimsOf(token)).toMatchObject({ workspace: "Studio", workspace_id: 2 });
+  it("reads who and where from a token", () => {
+    const token = `${b64({ alg: "HS256" })}.${b64({ sub: "1b2c", workspace_id: 2, exp: 9 })}.sig`;
+    expect(claimsOf(token)).toMatchObject({ sub: "1b2c", workspace_id: 2 });
     expect(claimsOf("not a token")).toBeNull();
-  });
-  it("saves only an account's editable fields, email lower case", () => {
-    expect(userFields({ id: "x", email: " Ann@Example.COM ", name: " Ann ", role: "editor", workspace_id: 2,
-      passkeys: 3, last_login: "2026-12-11" }))
-      .toEqual({ email: "ann@example.com", name: "Ann", role: "editor", workspace_id: 2 });
   });
 });
 
@@ -30,5 +25,12 @@ describe("what is written through each view", () => {
   });
   it("lets a take only be kept or rejected", () => {
     expect(FIELDS.take({ id: 1, kept: true, status: "completed", cost: 0 })).toEqual({ kept: true });
+  });
+  it("sends a role's name and permissions, never its count of people", () => {
+    expect(FIELDS.role({ id: 1, name: " Cutter ", permissions: ["edit"], members: 2 })).toEqual({ name: "Cutter", permissions: ["edit"] });
+  });
+  it("lets a platform admin only turn an account off or make it an admin", () => {
+    expect(FIELDS.account({ id: "u", email: "a@example.com", name: "A", active: false, platform_admin: true, passkeys: 1 }))
+      .toEqual({ active: false, platform_admin: true });
   });
 });
