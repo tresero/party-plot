@@ -8,6 +8,7 @@ type Job = {
   id: number;
   workspace_id: number;
   element_id: number;
+  look_id: number | null;
   model: string;
   prompt: string;
   aspect_ratio: string | null;
@@ -27,8 +28,7 @@ async function run(job: Job): Promise<void> {
   if (job.aspect_ratio) req.aspect_ratio = job.aspect_ratio;
   if (job.use_existing) {
     const keys = (await pool.query<{ file_key: string }>(
-      `SELECT file_key FROM plot.element_image WHERE element_id = $1 ORDER BY is_primary DESC, id LIMIT 4`,
-      [job.element_id],
+      `SELECT unnest(plot.reference_images($1, $2)) AS file_key LIMIT 4`, [job.element_id, job.look_id],
     )).rows;
     if (keys.length) {
       req.input_references = await Promise.all(
@@ -41,9 +41,9 @@ async function run(job: Job): Promise<void> {
   for (const img of images) {
     const key = await saveBytes(job.workspace_id, img.bytes, img.type);
     await pool.query(
-      `INSERT INTO plot.element_image (workspace_id, element_id, file_key, prompt, model, cost)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [job.workspace_id, job.element_id, key, job.prompt, job.model, cost === null ? null : cost / images.length],
+      `INSERT INTO plot.element_image (workspace_id, element_id, look_id, file_key, prompt, model, cost)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [job.workspace_id, job.element_id, job.look_id, key, job.prompt, job.model, cost === null ? null : cost / images.length],
     );
   }
   await pool.query(`UPDATE plot.image_job SET status = 'completed', cost = $2 WHERE id = $1`, [job.id, cost]);

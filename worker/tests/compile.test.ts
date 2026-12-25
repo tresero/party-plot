@@ -25,6 +25,12 @@ test('HappyWan gets the full length, every image, the voice and the audio flag',
   assert.match(c.prompt, /References — images 1, 4: Marta \(character\); images 2, 5, 6: Brady \(character\); image 3: Velvet Lounge \(location\); audio 1: Marta's voice\.$/);
 });
 
+test('an element in a look says so in the legend', () => {
+  const suited = { ...brady, look: { name: 'Suit', description: 'navy three-piece' } };
+  const c = compileTake(model('alibaba/happywan'), clip, '9:16', null, [suited], null);
+  assert.match(c.prompt, /References — images 1, 2, 3: Brady \(character; look: Suit, navy three-piece\)\.$/);
+});
+
 test('Muse Video 2 is never sent the audio flag it rejects', () => {
   const c = compileTake(model('meta/muse-video-2'), clip, '9:16', null, [marta], null);
   assert.equal('generate_audio' in c.params, false);

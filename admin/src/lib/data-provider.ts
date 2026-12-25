@@ -46,10 +46,11 @@ export const FIELDS: Record<string, (d: Record<string, unknown>) => Record<strin
   series: trimAll(only("title", "aspect_ratio", "notes")),
   episode: trimAll(only("series_id", "number", "title")),
   clip: only("episode_id", "number", "title", "duration", "prompt"),
-  element: trimAll(only("series_id", "kind", "name", "description")),
-  element_image: trimAll(only("name")),
+  element: trimAll(only("series_id", "kind", "name", "description", "part")),
+  look: trimAll(only("element_id", "name", "description")),
+  element_image: trimAll(only("name", "look_id")),
   take: only("kept"),
-  image_job: only("element_id", "model", "prompt", "aspect_ratio", "n", "use_existing"),
+  image_job: only("element_id", "look_id", "model", "prompt", "aspect_ratio", "n", "use_existing"),
 };
 
 const byResource: Record<string, DataProvider> = Object.fromEntries(
@@ -91,9 +92,11 @@ export type StudioDataProvider = DataProvider & {
   createTakes: (clipId: number, picks: Pick[], continueFromPrevious: boolean) => Promise<unknown[]>;
   retryTake: (takeId: number) => Promise<unknown[]>;
   setClipElements: (clipId: number, elementIds: number[]) => Promise<void>;
+  /** The look an element is in for a clip; null: all its images. */
+  setClipLook: (clipId: number, elementId: number, lookId: number | null) => Promise<void>;
   setPrimaryImage: (imageId: number) => Promise<void>;
   setVoice: (elementId: number, voiceKey: string | null) => Promise<void>;
-  addElementImage: (elementId: number, fileKey: string) => Promise<unknown>;
+  addElementImage: (elementId: number, fileKey: string, lookId: number | null) => Promise<unknown>;
   importScript: (seriesId: number, episode: ParsedEpisode) => Promise<number>;
   uploadUrl: (sha256: string, contentType: string) => Promise<{ key: string; url: string }>;
   setStorage: (s: Storage) => Promise<void>;
@@ -117,9 +120,11 @@ export const dataProvider: StudioDataProvider = {
     rpc("create_takes", { clip_id: clipId, picks, continue_from_previous: continueFromPrevious }),
   retryTake: (takeId) => rpc("retry_take", { take_id: takeId }),
   setClipElements: (clipId, elementIds) => rpc("set_clip_elements", { clip_id: clipId, element_ids: elementIds }),
+  setClipLook: (clipId, elementId, lookId) => rpc("set_clip_look", { clip_id: clipId, element_id: elementId, look_id: lookId }),
   setPrimaryImage: (imageId) => rpc("set_primary_image", { image_id: imageId }),
   setVoice: (elementId, voiceKey) => rpc("set_voice", { element_id: elementId, voice_key: voiceKey }),
-  addElementImage: (elementId, fileKey) => rpc("add_element_image", { element_id: elementId, file_key: fileKey }),
+  addElementImage: (elementId, fileKey, lookId) =>
+    rpc("add_element_image", { element_id: elementId, file_key: fileKey, look_id: lookId }),
   importScript: (seriesId, episode) => rpc("import_script", { series_id: seriesId, episode }),
   uploadUrl: (sha256, contentType) => rpc("upload_url", { sha256, content_type: contentType }),
   setStorage: (s) =>

@@ -6,7 +6,8 @@ export type ClipElement = {
   kind: 'character' | 'location' | 'prop';
   name: string;
   voice_key: string | null;
-  images: string[]; // bucket keys, primary first
+  images: string[]; // bucket keys, primary first (plot.reference_images)
+  look?: { name: string; description: string } | null; // the look it is in for this clip
 };
 
 export type Inputs = {
@@ -35,6 +36,10 @@ export function snapDuration(m: VideoModel, target: number | null): number | und
   return ds.reduce((best, d) => (Math.abs(d - target) < Math.abs(best - target) ? d : best));
 }
 
+// "Brady (character)", or in a look "Brady (character; look: Suit, navy three-piece suit)".
+const label = (e: ClipElement) =>
+  `${e.name} (${e.kind}${e.look ? `; look: ${[e.look.name, e.look.description].filter(Boolean).join(', ')}` : ''})`;
+
 function referenceImages(m: VideoModel, elements: ClipElement[]): Inputs['images'] {
   if (!accepts(m, 'image')) return [];
   const budget = IMAGE_BUDGET[m.id] ?? DEFAULT_BUDGET;
@@ -44,7 +49,7 @@ function referenceImages(m: VideoModel, elements: ClipElement[]): Inputs['images
   for (let round = 0; out.length < budget; round++) {
     const batch = withImages.filter((e) => e.images[round]);
     if (!batch.length) break;
-    for (const e of batch) if (out.length < budget) out.push({ key: e.images[round], label: `${e.name} (${e.kind})` });
+    for (const e of batch) if (out.length < budget) out.push({ key: e.images[round], label: label(e) });
   }
   return out;
 }

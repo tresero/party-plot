@@ -39,9 +39,12 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   clips they appear in. Re-importing the same episode updates clips in place and keeps takes.
 - **Library** per series — characters, locations, props. Each has a description, reference
   images (uploaded, or generated from text via OpenRouter's image API, optionally matching
-  existing images), a primary image, and for characters an optional voice sample.
-- **Clips** — editable title and prompt, element chips to attach/detach, generate with 1–3
-  models at once. Optional: start from the previous clip's last frame (ffmpeg) for clean cuts.
+  existing images), a primary image, and for characters an optional voice sample. **Looks** (Suit,
+  Wet from the rain, Night) group an element's images; the rest are general. Each element is a
+  main, supporting or extra part: main ones show in full, the others fold to one line. A search
+  covers names, descriptions, looks and image names.
+- **Clips** — editable title and prompt, element chips to attach/detach (and the look each one is
+  in: that look's images and the general ones go to the model), generate with 1–3 models at once. Optional: start from the previous clip's last frame (ffmpeg) for clean cuts.
 - **Takes** — v1, v2, … per clip; keep/reject; "Again" re-runs the same request as a new version.
 - **Per-model requests** (`worker/src/compile.ts`): target length snapped to what each model allows;
   `generate_audio` only where the model lists it; reference-image budget per model (HappyWan

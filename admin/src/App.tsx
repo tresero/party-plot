@@ -38,6 +38,7 @@ export const App = () => (
     <Resource name="take" />
     <Resource name="element" recordRepresentation="name" />
     <Resource name="element_image" />
+    <Resource name="look" />
     <Resource name="image_job" />
     <Resource name="video_model" />
     <Resource name="image_model" />

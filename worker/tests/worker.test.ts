@@ -183,6 +183,22 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.deepEqual([imgs[1].model, Number(imgs[1].cost), imgs[1].is_primary], ['google/gemini-nano-banana-3', 0.04, false]);
   assert.equal((await q(`SELECT status FROM plot.image_job WHERE element_id = $1`, [marta]))[0].status, 'completed');
 
+  // Looks: in clip 1 Marta is at the gala, so the gala image goes first with the general ones, never the casual one.
+  const [gala, casual] = await q(`INSERT INTO plot.look (workspace_id, element_id, name, description)
+                                  VALUES ($1, $2, 'Gala', 'red gown'), ($1, $2, 'Casual', '') RETURNING id`, [ws, marta]);
+  const galaKey = await w.saveBytes(ws, Buffer.concat([PNG, Buffer.from('gala')]), 'image/png');
+  const casualKey = await w.saveBytes(ws, Buffer.concat([PNG, Buffer.from('casual')]), 'image/png');
+  await q(`INSERT INTO plot.element_image (workspace_id, element_id, look_id, file_key) VALUES ($1, $2, $3, $4), ($1, $2, $5, $6)`,
+    [ws, marta, gala.id, galaKey, casual.id, casualKey]);
+  await q(`UPDATE plot.clip_element SET look_id = $3 WHERE clip_id = $1 AND element_id = $2`, [c1.id, marta, gala.id]);
+  const [v2] = await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model) VALUES ($1, $2, 2, 'alibaba/happywan') RETURNING id`, [ws, c1.id]);
+  await w.submitPending();
+  const [{ inputs }] = await q(`SELECT inputs FROM plot.take WHERE id = $1`, [v2.id]);
+  const keys = inputs.images.map((i: { key: string }) => i.key);
+  assert.equal(keys[0], galaKey);
+  assert.ok(keys.includes(imageKey) && !keys.includes(casualKey), 'the general image goes too, the casual one never');
+  assert.equal(inputs.images[0].label, 'Marta (character; look: Gala, red gown)');
+
   // Deleting the series lets its files go, and the worker removes them from the bucket.
   const kept = await w.saveBytes(ws, Buffer.from('still used elsewhere'), 'audio/mpeg');
   await q(`UPDATE plot.element SET voice_key = $2 WHERE id = $1`, [marta, kept]);

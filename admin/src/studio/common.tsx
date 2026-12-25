@@ -11,6 +11,13 @@ export const pad = (n: number) => String(n).padStart(2, "0");
 
 export const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
+/** How big a part an element plays (plot.element.part): main ones first. */
+export const PARTS = [["main", "Main"], ["supporting", "Supporting"], ["extra", "Extra"]] as const;
+const partRank = (part: string) => PARTS.findIndex(([p]) => p === part);
+/** Main parts first, then by name. */
+export const byPart = (a: { part: string; name: string }, b: { part: string; name: string }) =>
+  partRank(a.part) - partRank(b.part) || a.name.localeCompare(b.name);
+
 export const SeriesTabs = ({ seriesId, active }: { seriesId: number; active: "episodes" | "library" }) => (
   <nav className="flex gap-4 border-b text-sm">
     {([["episodes", `/series/${seriesId}`, "Episodes"], ["library", `/series/${seriesId}/library`, "Library"]] as const).map(

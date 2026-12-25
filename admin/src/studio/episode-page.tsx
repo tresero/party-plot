@@ -1,6 +1,6 @@
-// An episode, clip by clip: who is in each clip, its prompt, and its takes (v1, v2, …) from up to three models at a
-// time, to watch side by side and keep or reject. Nothing is generated without a click and a confirmation that names
-// the rough cost. What each person can change, generate or delete follows their role (useMe).
+// An episode, clip by clip: who is in each clip (and in which look), its prompt, and its takes (v1, v2, …) from up
+// to three models at a time, to watch side by side and keep or reject. Nothing is generated without a click and a
+// confirmation that names the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { DeleteButton, errorText, NativeSelect, pad, useConfirmSpend } from "./common";
+import { byPart, DeleteButton, errorText, NativeSelect, pad, useConfirmSpend } from "./common";
 import { defaultResolution, estimate, money, snapDuration, sortModels, type VideoModel } from "./models";
 
 const MAX_PICKS = 3;
@@ -130,8 +130,8 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   );
 });
 
-const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
-  clip: Rec; takes: Rec[]; elements: Rec[]; models: VideoModel[]; picks: Pick[]; onChanged: () => void;
+const ClipSection = ({ clip, takes, elements, looks, models, picks, onChanged }: {
+  clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; picks: Pick[]; onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
   const notify = useNotify();
@@ -144,15 +144,17 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
   const save = (field: string, value: unknown) => {
     if (edit && value !== clip[field]) update("clip", { id: clip.id, data: { [field]: value }, previousData: clip }, { onSuccess: onChanged });
   };
-  const toggle = async (eid: number) => {
-    const ids: number[] = clip.element_ids.includes(eid) ? clip.element_ids.filter((x: number) => x !== eid) : [...clip.element_ids, eid];
+  const saving = async (f: () => Promise<void>) => {
     try {
-      await dp.setClipElements(clip.id, ids);
+      await f();
       onChanged();
     } catch (e) {
       notify(errorText(e, "Could not save"), { type: "error" });
     }
   };
+  const toggle = (eid: number) => saving(() => dp.setClipElements(clip.id,
+    clip.element_ids.includes(eid) ? clip.element_ids.filter((x: number) => x !== eid) : [...clip.element_ids, eid]));
+  const setLook = (eid: number, lookId: number | null) => saving(() => dp.setClipLook(clip.id, eid, lookId));
   const picked = picks.map((p) => ({ p, m: models.find((x) => x.id === p.model) })).filter((x) => x.m);
   const costs = picked.map(({ p, m }) => estimate(m!.data, p.resolution, clip.duration));
   const total = costs.every((c) => c !== null) ? costs.reduce((a, b) => a! + b!, 0) : null;
@@ -187,16 +189,30 @@ const ClipSection = ({ clip, takes, elements, models, picks, onChanged }: {
             allowed={can("delete") || (edit && !takes.length)} />
         </div>
         <div className="flex flex-wrap gap-1">
-          {elements.length ? elements.map((el) => (
-            <button key={el.id} type="button" onClick={() => toggle(el.id)} disabled={!edit}
-              title={`${el.kind}${el.image_url ? "" : " · no image yet"}`}
-              className={cn("flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-0.5 text-xs",
-                clip.element_ids.includes(el.id) ? "border-primary bg-primary/10" : "opacity-60")}>
-              {el.image_url ? <img src={el.image_url} alt="" className="size-5 rounded-full object-cover" />
-                : <span className="size-5 rounded-full bg-muted" />}
-              {el.name}
-            </button>
-          )) : <span className="text-sm text-muted-foreground">The library is empty.</span>}
+          {elements.length ? elements.map((el) => {
+            const inClip = clip.element_ids.includes(el.id);
+            const itsLooks = looks.filter((l) => l.element_id === el.id);
+            return (
+              <span key={el.id} className={cn("flex items-center rounded-full border text-xs",
+                inClip ? "border-primary bg-primary/10" : "opacity-60")}>
+                <button type="button" onClick={() => toggle(el.id)} disabled={!edit}
+                  title={`${el.kind}${el.image_url ? "" : " · no image yet"}`} className="flex items-center gap-1 py-0.5 pr-2 pl-0.5">
+                  {el.image_url ? <img src={el.image_url} alt="" className="size-5 rounded-full object-cover" />
+                    : <span className="size-5 rounded-full bg-muted" />}
+                  {el.name}
+                </button>
+                {/* In a look, only that look's images (and the general ones) go to the model. */}
+                {inClip && itsLooks.length > 0 && (
+                  <select value={clip.looks[el.id] ?? ""} disabled={!edit} aria-label={`${el.name}'s look`}
+                    onChange={(e) => setLook(el.id, e.target.value ? Number(e.target.value) : null)}
+                    className="mr-1 rounded-full bg-transparent pr-1 text-xs text-muted-foreground">
+                    <option value="">any look</option>
+                    {itsLooks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </select>
+                )}
+              </span>
+            );
+          }) : <span className="text-sm text-muted-foreground">The library is empty.</span>}
         </div>
         <details>
           <summary className="cursor-pointer text-sm text-muted-foreground">Prompt</summary>
@@ -242,6 +258,7 @@ export const EpisodePage = () => {
     { refetchInterval: (q) => ((q.state.data as { data?: Rec[] } | undefined)?.data?.some((t) => ACTIVE.has(t.status)) ? 10_000 : false) },
   );
   const { data: elements } = useGetList("element", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
+  const { data: looks } = useGetList("look", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
   const { data: rawModels } = useGetList("video_model", { pagination: all, sort: { field: "name", order: "ASC" } });
   const models = sortModels((rawModels ?? []) as VideoModel[]);
   const { can } = useMe();
@@ -269,7 +286,8 @@ export const EpisodePage = () => {
         </div>
       )}
       {(clips ?? []).map((c) => (
-        <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)} elements={elements ?? []}
+        <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)}
+          elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
           models={models} picks={known} onChanged={onChanged} />
       ))}
     </div>

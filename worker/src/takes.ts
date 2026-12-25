@@ -69,10 +69,9 @@ async function compile(t: Take) {
     [t.clip_id],
   ))!;
   const elements = await many<ClipElement>(
-    `SELECT el.kind, el.name, el.voice_key,
-            ARRAY(SELECT i.file_key FROM plot.element_image i WHERE i.element_id = el.id
-                   ORDER BY i.is_primary DESC, i.id) AS images
-       FROM plot.clip_element ce JOIN plot.element el ON el.id = ce.element_id
+    `SELECT el.kind, el.name, el.voice_key, plot.reference_images(el.id, ce.look_id) AS images,
+            CASE WHEN lk.id IS NOT NULL THEN jsonb_build_object('name', lk.name, 'description', lk.description) END AS look
+       FROM plot.clip_element ce JOIN plot.element el ON el.id = ce.element_id LEFT JOIN plot.look lk ON lk.id = ce.look_id
       WHERE ce.clip_id = $1
       ORDER BY CASE el.kind WHEN 'character' THEN 0 WHEN 'location' THEN 1 ELSE 2 END, el.name`,
     [t.clip_id],
