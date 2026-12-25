@@ -43,10 +43,11 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   sample. Each image has a name the image panel uses ("Jo front"); a new one's name is ready to type. Dragging a
   library image to another look moves it; to another element, adds it there too. **Looks** (Suit,
   Wet from the rain, Night) group an element's images; the rest are general. Each element is a
-  main, supporting or extra part: main ones show in full, the others fold to one line. A search
+  main, supporting or extra part: main and supporting ones show in full, extras fold to one line. A search
   covers names, descriptions, looks and image names.
-- **Image panel** beside the library: drag images into its tray (or "Use as reference"), from this series or
-  another one of the workspace (a spinoff's cast), write the prompt, pick model, shape, count and where the results
+- **Image panel** beside the library: drag or paste images into its tray (or "Use as reference"), from this series or
+  another one of the workspace (a spinoff's cast), or from outside (a file, another tab: saved to the "Save to"
+  element's library first, since references are library images), write the prompt, pick model, shape, count and where the results
   go (element and look). References go in order and are named in the prompt ("References — image 1: Jo front");
   the job records what it sent, and "Reuse" on a generated image loads it again.
 - **Clips** — editable title and prompt, element chips to attach/detach (and the look each one is

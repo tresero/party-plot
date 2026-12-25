@@ -1,5 +1,6 @@
 // Making library images: one panel beside the library. Drag images into its tray (or "Use as reference" on any image,
-// this series' or another's, e.g. a spinoff's cast), write the prompt, pick the model, shape and count, and the
+// this series' or another's, e.g. a spinoff's cast); a file, a pasted image or a picture from another tab is saved to
+// the library first (where the results go), since references are library images, write the prompt, pick the model, shape and count, and the
 // character (and look) the results are saved to. The worker sends the references in order and names them in the
 // prompt ("References — image 1: Jo front"), so the prompt can say "the reference photo" or "image 2". "Reuse"
 // on a generated image loads what it was made from.
@@ -9,6 +10,9 @@ import { ArrowLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import type { StudioDataProvider } from "@/lib/data-provider";
+import { carriesImage, droppedImages } from "@/lib/dropped-images";
+import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { errorText, NativeSelect, usePaid } from "./common";
 import { ModelPicker } from "./model-picker";
@@ -99,10 +103,13 @@ const OtherSeries = ({ seriesId, onPick }: { seriesId: number; onPick: (image: R
   );
 };
 
-export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
-  seriesId: number; elements: Rec[]; looks: Rec[]; models: ImageModel[]; onQueued: () => void;
+/** onChanged: a job was queued, or images were saved to the library. */
+export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
+  seriesId: number; elements: Rec[]; looks: Rec[]; models: ImageModel[]; onChanged: () => void;
 }) => {
   const { d, set, attach } = useImagePanel()!;
+  const dp = useDataProvider<StudioDataProvider>();
+  const [saving, setSaving] = useState(false);
   const [create, { isPending }] = useCreate();
   const notify = useNotify();
   const paid = usePaid();
@@ -115,18 +122,38 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
   const cost = estimateImages(chosen, d.n, paid);
   const choices = models.map((m) => ({ id: m.id, name: m.name, free: isFreeImage(m.data), trains: m.trains, price: imagePriceLabel(m, paid) }));
   const move = (i: number) => set({ refs: d.refs.map((r, j) => (j === i - 1 ? d.refs[i] : j === i ? d.refs[i - 1] : r)) });
+  // Images from outside the library are saved to it (to "Save to"), then attached.
+  const save = async (files: () => Promise<File[]>) => {
+    if (!element) {
+      notify("Pick who or what in “Save to” first: the images are kept in their library, then used here", { type: "warning" });
+      return;
+    }
+    setSaving(true);
+    try {
+      for (const f of await files()) {
+        const [image] = await dp.addElementImage(element.id, await uploadFile(dp, f), d.lookId);
+        if (image) attach(image);
+      }
+      onChanged();
+    } catch (err) {
+      notify(errorText(err, "The upload failed"), { type: "error" });
+    } finally {
+      setSaving(false);
+    }
+  };
   const drop = (e: React.DragEvent) => {
     e.preventDefault();
     setOver(false);
     const data = e.dataTransfer.getData(DRAG_TYPE);
     if (data) attach(JSON.parse(data));
+    else save(() => droppedImages(e.dataTransfer));
   };
   const go = () => {
     if (!element) return;
     localStorage.setItem(MODEL_KEY, d.model);
     create("image_job", { data: { element_id: element.id, look_id: d.lookId, model: d.model, prompt: d.prompt, aspect_ratio: d.ratio,
       n: d.n, reference_ids: d.refs.map((r) => r.id), estimate: cost?.amount ?? null } }, {
-      onSuccess: onQueued,
+      onSuccess: onChanged,
       onError: (e) => notify(errorText(e, "Could not queue it"), { type: "error" }),
     });
   };
@@ -150,8 +177,12 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
             </NativeSelect>
           )}
         </div>
-        <div onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}
-          className={cn("flex min-h-24 flex-wrap gap-2 rounded-lg border border-dashed p-2", over && "border-primary bg-primary/5")}>
+        <div tabIndex={0} aria-label="References: drop or paste images here"
+          onDragOver={(e) => { if (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); setOver(true); } }}
+          onDragLeave={() => setOver(false)} onDrop={drop}
+          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); save(() => droppedImages(e.clipboardData)); } }}
+          className={cn("flex min-h-24 flex-wrap gap-2 rounded-lg border border-dashed p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            over && "border-primary bg-primary/5")}>
           {d.refs.map((r, i) => (
             <div key={r.id} className={cn("flex w-20 flex-col items-center", i >= max && "opacity-40")}>
               <div className="relative size-20 overflow-hidden rounded border">
@@ -167,9 +198,11 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
               <span className="w-full truncate text-center text-xs" title={r.name}>{r.name}</span>
             </div>
           ))}
-          {!d.refs.length && (
+          {saving && <span className="m-auto text-xs text-muted-foreground">Saving…</span>}
+          {!d.refs.length && !saving && (
             <p className="m-auto text-center text-xs text-muted-foreground">
-              Drag images here, or “Use as reference” on any image. None: from the prompt alone.
+              Drag or paste images here: from the library, your computer or another tab (new ones are saved to
+              {element ? ` ${element.name}` : " “Save to”"}). None: from the prompt alone.
             </p>
           )}
         </div>

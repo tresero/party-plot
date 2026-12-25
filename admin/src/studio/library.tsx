@@ -1,6 +1,7 @@
 // A series' library: its characters, locations and props, each with reference images (uploaded, or made in the image
 // panel beside it, image-panel.tsx) and, for characters, an optional voice sample. Images are grouped by look (Suit, Wet from the rain), or are
-// general; a clip says which look each character is in. Main parts show first and in full, the others fold away; the
+// general; a clip says which look each character is in. Main parts show first; main and supporting show in full,
+// extras fold away (and take images folded too); the
 // search finds names, descriptions, looks and image names. What each person can change, generate or delete follows
 // their role (useMe).
 import { useState } from "react";
@@ -354,7 +355,7 @@ export const LibraryPage = () => {
   const { data: imageModels } = useGetList("image_model", { sort: { field: "name", order: "ASC" }, pagination: all });
   const { can } = useMe();
   const [query, setQuery] = useState("");
-  // Main parts start open and the others folded, until someone opens or folds one.
+  // Main and supporting parts start open and extras folded, until someone opens or folds one.
   const [toggled, setToggled] = useState<Record<number, boolean>>({});
   const [lastOpen, setLastOpen] = useState(0);
   const [naming, setNaming] = useState<number | null>(null);
@@ -375,7 +376,7 @@ export const LibraryPage = () => {
   const q = query.trim().toLowerCase();
   const found = (elements ?? []).filter((e) => !q || searchText(e, of(looks, e), of(images, e)).includes(q)).sort(byPart);
   // A search opens everything it finds.
-  const isShown = (e: Rec) => !!q || (toggled[e.id] ?? e.part === "main");
+  const isShown = (e: Rec) => !!q || (toggled[e.id] ?? e.part !== "extra");
   const card = (e: Rec) => (
     <ElementCard key={e.id} element={e} images={of(images, e)} looks={of(looks, e)} jobs={of(jobs, e)} shown={isShown(e)} onChanged={refetch}
       naming={naming} onAdded={setNaming}
@@ -416,7 +417,7 @@ export const LibraryPage = () => {
             {/* Beside the library, in view while scrolling, so images can be dragged into it. */}
             <aside className="xl:sticky xl:top-4">
               <ImagePanel seriesId={id} elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
-                models={(imageModels ?? []) as ImageModel[]} onQueued={r3} />
+                models={(imageModels ?? []) as ImageModel[]} onChanged={refetch} />
             </aside>
           </div>
         ) : library}
