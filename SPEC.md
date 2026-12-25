@@ -48,7 +48,9 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   50, others 4 until proven); voice links only to models that take audio; first frame only
   where supported; a reference legend appended to the prompt.
 - **Files** go to each workspace's own S3-compatible bucket, named by their SHA-256, and are
-  read through presigned links. A take downloads as `E03-C02-v4-alibaba-happywan.mp4` for Resolve.
+  read through presigned links. Names are in the app: a take downloads as `E03-C02-v4-alibaba-happywan.mp4` for
+  Resolve, a library image under the name it is given (`Jon-3-4-body.png`). When nothing refers to a file any more
+  (its series, image or take was deleted), the worker deletes it from the bucket.
 - **Workspaces and people**: invite-only, passkey sign-in. A person can be in several workspaces with a role in
   each; roles are made per workspace from a fixed list of permissions (edit, generate, delete, members, settings),
   and each member can have a monthly spending limit. Each workspace brings its own OpenRouter key and bucket.

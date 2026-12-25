@@ -175,6 +175,12 @@ const StorageSettings = () => {
               Takes, last frames, library images and voice samples go to this workspace's own bucket, named by their
               contents. Any S3-compatible store works: AWS S3, Cloudflare R2, Backblaze B2, Hetzner Object Storage.
             </p>
+            {saved?.files_not_removed > 0 && (
+              <p className="text-sm text-destructive">
+                {saved.files_not_removed} file(s) no longer used couldn't be deleted from the bucket ({saved.removal_error}).
+                Check that the key may delete (s3:DeleteObject); they are tried again every hour.
+              </p>
+            )}
             <Field id="endpoint" label="Endpoint" value={s.endpoint} onChange={set("endpoint")} required
               help="Scheme and host only. AWS: https://s3.<region>.amazonaws.com" />
             <div className="grid grid-cols-2 gap-4">
@@ -205,7 +211,10 @@ const StorageSettings = () => {
           <p>Library images and voice samples go straight from your browser to the bucket. In the bucket's CORS settings allow:</p>
           <pre className="overflow-x-auto rounded bg-muted p-2 text-xs">{`[{"AllowedOrigins": ["${window.location.origin}"],
   "AllowedMethods": ["GET", "PUT"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 3600}]`}</pre>
-          <p>The key needs to read and write objects in the bucket (s3:GetObject, s3:PutObject), nothing else.</p>
+          <p>
+            The key needs to read, write and delete objects in the bucket (s3:GetObject, s3:PutObject, s3:DeleteObject),
+            nothing else. Files are deleted from the bucket once nothing in Party Plot uses them.
+          </p>
         </CardContent>
       </Card>
     </>

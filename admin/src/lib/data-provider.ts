@@ -47,6 +47,7 @@ export const FIELDS: Record<string, (d: Record<string, unknown>) => Record<strin
   episode: trimAll(only("series_id", "number", "title")),
   clip: only("episode_id", "number", "title", "duration", "prompt"),
   element: trimAll(only("series_id", "kind", "name", "description")),
+  element_image: trimAll(only("name")),
   take: only("kept"),
   image_job: only("element_id", "model", "prompt", "aspect_ratio", "n", "use_existing"),
 };

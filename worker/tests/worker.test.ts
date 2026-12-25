@@ -62,6 +62,7 @@ let w: {
   refreshModels: () => Promise<void>;
   saveBytes: (ws: number, b: Buffer, t: string) => Promise<string>;
   signUrl: (ws: number, m: 'GET' | 'PUT', k: string) => Promise<string>;
+  removeUnusedFiles: () => Promise<void>;
   pool: pg.Pool;
 };
 const q = async <T extends pg.QueryResultRow = any>(sql: string, p: unknown[] = []) => (await admin.query<T>(sql, p)).rows;
@@ -181,4 +182,18 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.equal(imgs.length, 2);
   assert.deepEqual([imgs[1].model, Number(imgs[1].cost), imgs[1].is_primary], ['google/gemini-nano-banana-3', 0.04, false]);
   assert.equal((await q(`SELECT status FROM plot.image_job WHERE element_id = $1`, [marta]))[0].status, 'completed');
+
+  // Deleting the series lets its files go, and the worker removes them from the bucket.
+  const kept = await w.saveBytes(ws, Buffer.from('still used elsewhere'), 'audio/mpeg');
+  await q(`UPDATE plot.element SET voice_key = $2 WHERE id = $1`, [marta, kept]);
+  const [other] = await q(`INSERT INTO plot.series (workspace_id, title) VALUES ($1, 'Other') RETURNING id`, [ws]);
+  await q(`INSERT INTO plot.element (workspace_id, series_id, kind, name, voice_key) VALUES ($1, $2, 'character', 'Marta', $3)`,
+    [ws, other.id, kept]);
+  const status = async (key: string) => (await fetch(await w.signUrl(ws, 'GET', key))).status;
+  assert.equal(await status(take.video_key), 200);
+  await q(`DELETE FROM plot.series WHERE id = $1`, [series]);
+  await w.removeUnusedFiles();
+  for (const key of [take.video_key, take.last_frame_key, imageKey, voiceKey]) assert.equal(await status(key), 404, `${key} is gone`);
+  assert.equal(await status(kept), 200, 'a file another series still uses stays');
+  assert.deepEqual(await q(`SELECT key FROM plot.file_check WHERE workspace_id = $1 AND due_at <= now()`, [ws]), []);
 });

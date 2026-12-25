@@ -76,7 +76,7 @@ sudo -u postgres psql -d partyplot -Atc "SELECT auth_private.first_account('EMAI
 
 This makes you a platform admin and the Owner of a workspace called Studio, and prints a sign-in link. Open it (good
 once, for 24 hours) and create a passkey. Then, under Settings, save the workspace's OpenRouter key and its bucket
-(press Test upload). Invite your team under People; start a workspace for someone else under All workspaces.
+(press Test upload; the key needs s3:GetObject, s3:PutObject and s3:DeleteObject on it). Invite your team under People; start a workspace for someone else under All workspaces.
 
 ## Updating
 

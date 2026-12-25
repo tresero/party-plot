@@ -1,11 +1,13 @@
 // Party Plot's worker. Wakes when the admin queues work (NOTIFY partyplot_work) and every 15 seconds to follow
-// running takes; refreshes OpenRouter's model lists hourly. It only ever sends what a person queued.
+// running takes and remove files nothing uses any more; refreshes OpenRouter's model lists hourly. It only ever
+// sends what a person queued.
 //   PARTYPLOT_DB          Postgres as partyplot_worker (see db.ts)
 // Each workspace pays with its own OpenRouter key, set under Settings; the worker has none of its own.
 import pg from 'pg';
 import { message, pool } from './db.ts';
 import { recoverInterruptedImages, runImageJobs } from './images.ts';
 import { refreshModels } from './models.ts';
+import { removeUnusedFiles } from './storage.ts';
 import { pollInProgress, recoverInterrupted, submitPending } from './takes.ts';
 
 const TICK_MS = 15_000;
@@ -25,6 +27,7 @@ async function work(): Promise<void> {
       await submitPending();
       await runImageJobs();
       await pollInProgress();
+      await removeUnusedFiles();
     } while (again);
   } catch (err) {
     console.error(`work round failed: ${message(err)}`);

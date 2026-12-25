@@ -4,8 +4,8 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { Star } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Download, Star } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -82,12 +82,13 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
   const [busy, setBusy] = useState(false);
   const { can } = useMe();
   const edit = can("edit");
-  const save = (field: string, value: string) => {
-    if (edit && value !== element[field]) {
-      update("element", { id: element.id, data: { [field]: value }, previousData: element },
+  const saveTo = (resource: string, record: Rec, field: string, value: string) => {
+    if (edit && value !== record[field]) {
+      update(resource, { id: record.id, data: { [field]: value }, previousData: record },
         { onSuccess: onChanged, onError: (e) => notify(errorText(e, "Could not save"), { type: "error" }) });
     }
   };
+  const save = (field: string, value: string) => saveTo("element", element, field, value);
   const run = async (what: string, f: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -126,7 +127,7 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
           placeholder="Description: from the script's cast list, or your own" className="text-xs" />
         <div className="flex flex-wrap gap-2">
           {images.map((i) => (
-            <div key={i.id} className="flex flex-col items-center">
+            <div key={i.id} className="flex w-20 flex-col items-center">
               <button type="button" disabled={!edit}
                 title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : edit ? " · make primary" : ""}`}
                 onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
@@ -134,7 +135,14 @@ const ElementCard = ({ element, images, jobs, aspect, imageModels, onChanged }: 
                 <img src={i.url} alt="" className="size-full object-cover" />
                 {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
               </button>
-              <DeleteButton resource="element_image" record={i} what="this image" onDeleted={onChanged} />
+              <input key={i.name} defaultValue={i.name} onBlur={(e) => saveTo("element_image", i, "name", e.target.value)}
+                aria-label="Image name" title={i.name} readOnly={!edit}
+                className="w-full truncate bg-transparent text-center text-xs outline-none" />
+              <div className="flex">
+                <a href={i.download_url} title={`Download ${i.name}`} aria-label={`Download ${i.name}`}
+                  className={buttonVariants({ size: "xs", variant: "ghost" })}><Download /></a>
+                <DeleteButton resource="element_image" record={i} what={i.name} onDeleted={onChanged} />
+              </div>
             </div>
           ))}
           {open.map((j) => (
