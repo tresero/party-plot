@@ -97,7 +97,8 @@ export type StudioDataProvider = DataProvider & {
   setClipLook: (clipId: number, elementId: number, lookId: number | null) => Promise<void>;
   setPrimaryImage: (imageId: number) => Promise<void>;
   setVoice: (elementId: number, voiceKey: string | null) => Promise<void>;
-  addElementImage: (elementId: number, fileKey: string, lookId: number | null) => Promise<unknown>;
+  /** Returns the image added (api.element_image), in a list of one. */
+  addElementImage: (elementId: number, fileKey: string, lookId: number | null) => Promise<{ id: number }[]>;
   importScript: (seriesId: number, episode: ParsedEpisode) => Promise<number>;
   uploadUrl: (sha256: string, contentType: string) => Promise<{ key: string; url: string }>;
   setStorage: (s: Storage) => Promise<void>;

@@ -38,7 +38,10 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   named by its beat title with that target length. Characters/locations are attached to the
   clips they appear in. Re-importing the same episode updates clips in place and keeps takes.
 - **Library** per series — characters, locations, props. Each has a description, reference
-  images (uploaded, or made in the image panel), a primary image, and for characters an optional voice sample. **Looks** (Suit,
+  images (uploaded, dropped or pasted onto a look's gallery — files, or a picture dragged from another tab such as
+  Topview when that site allows it; or made in the image panel), a primary image, and for characters an optional voice
+  sample. Each image has a name the image panel uses ("Jo front"); a new one's name is ready to type. Dragging a
+  library image to another look moves it; to another element, adds it there too. **Looks** (Suit,
   Wet from the rain, Night) group an element's images; the rest are general. Each element is a
   main, supporting or extra part: main ones show in full, the others fold to one line. A search
   covers names, descriptions, looks and image names.

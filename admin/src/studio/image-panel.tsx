@@ -10,9 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { errorText, NativeSelect, useConfirmSpend, usePaid } from "./common";
+import { errorText, NativeSelect, usePaid } from "./common";
 import { ModelPicker } from "./model-picker";
-import { estimateImages, estimateText, imagePriceLabel, isFreeImage, money, type ImageModel } from "./models";
+import { estimateImages, imagePriceLabel, isFreeImage, money, type ImageModel } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -105,7 +105,6 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
   const { d, set, attach } = useImagePanel()!;
   const [create, { isPending }] = useCreate();
   const notify = useNotify();
-  const confirmSpend = useConfirmSpend();
   const paid = usePaid();
   const [over, setOver] = useState(false);
   const element = elements.find((e) => e.id === d.elementId);
@@ -124,12 +123,10 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onQueued }: {
   };
   const go = () => {
     if (!element) return;
-    const what = `${d.n} image${d.n > 1 ? "s" : ""} of ${element.name}${d.refs.length ? ` from ${d.refs.length} reference${d.refs.length > 1 ? "s" : ""}` : ""}`;
-    if (!confirmSpend(`Generate ${what} on ${chosen?.name ?? d.model}? ${estimateText(cost)}.`)) return;
     localStorage.setItem(MODEL_KEY, d.model);
     create("image_job", { data: { element_id: element.id, look_id: d.lookId, model: d.model, prompt: d.prompt, aspect_ratio: d.ratio,
       n: d.n, reference_ids: d.refs.map((r) => r.id), estimate: cost?.amount ?? null } }, {
-      onSuccess: () => { notify("Queued: the images appear in the library when they're made"); onQueued(); },
+      onSuccess: onQueued,
       onError: (e) => notify(errorText(e, "Could not queue it"), { type: "error" }),
     });
   };

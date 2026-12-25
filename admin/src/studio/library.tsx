@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
+import { carriesImage, droppedImages } from "@/lib/dropped-images";
 import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs } from "./common";
@@ -54,15 +55,18 @@ const useActions = (onChanged: () => void) => {
 };
 type Actions = ReturnType<typeof useActions>;
 
-const ImageTile = ({ image: i, looks, actions: { edit, save, run }, onChanged }: {
-  image: Rec; looks: Rec[]; actions: Actions; onChanged: () => void;
+/** One image: its name (what the image panel and the prompt call it, e.g. "Jo front"), its look and actions.
+ *  naming: just added, so its name is ready to type. */
+const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onChanged }: {
+  image: Rec; looks: Rec[]; naming?: boolean; actions: Actions; onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
   const panel = useImagePanel();
   const { can } = useMe();
   return (
-    <div className="flex w-24 flex-col items-center" draggable={can("generate")}
-      onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ id: i.id, name: i.name, url: i.url }))}>
+    <div className="flex w-24 flex-col items-center" draggable={edit || can("generate")}
+      onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(
+        { id: i.id, name: i.name, url: i.url, file_key: i.file_key, element_id: i.element_id, look_id: i.look_id }))}>
       <button type="button" disabled={!edit}
         title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : edit ? " · make primary" : ""}`}
         onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
@@ -71,8 +75,10 @@ const ImageTile = ({ image: i, looks, actions: { edit, save, run }, onChanged }:
         {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
       </button>
       <input key={i.name} defaultValue={i.name} onBlur={(e) => save("element_image", i, "name", e.target.value)}
-        aria-label="Image name" title={i.name} readOnly={!edit}
-        className="w-full truncate bg-transparent text-center text-xs outline-none" />
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} autoFocus={naming} onFocus={(e) => e.target.select()}
+        aria-label="Image name" title={edit ? `${i.name}: click to rename, e.g. “Jo front”` : i.name} readOnly={!edit}
+        className={cn("mt-0.5 w-full truncate rounded bg-transparent px-1 text-center text-xs outline-none",
+          edit && "border border-dashed border-input hover:border-ring focus:border-solid focus:border-ring focus:bg-background")} />
       {edit && looks.length > 0 && (
         <select value={i.look_id ?? ""} aria-label="Look" title="Move to another look"
           onChange={(e) => save("element_image", i, "look_id", e.target.value ? Number(e.target.value) : null)}
@@ -105,12 +111,29 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
   const { edit, busy, save, run } = actions;
+  const [over, setOver] = useState(false);
+  // The last image added here, so its name can be typed straight away.
+  const [naming, setNaming] = useState<number | null>(null);
+  const add = (files: () => Promise<File[]>) => run("The upload failed", async () => {
+    for (const f of await files()) setNaming((await dp.addElementImage(element.id, await uploadFile(dp, f), look?.id ?? null))[0]?.id ?? null);
+  });
   const upload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = [...(e.target.files ?? [])];
     e.target.value = "";
-    run("The upload failed", async () => {
-      for (const f of files) await dp.addElementImage(element.id, await uploadFile(dp, f), look?.id ?? null);
-    });
+    add(async () => files);
+  };
+  // A library image dragged here moves to this look (same element) or is added to this element too (no upload);
+  // anything else is a file or a picture from another tab.
+  const drop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    const mine = e.dataTransfer.getData(DRAG_TYPE);
+    if (!mine) return add(() => droppedImages(e.dataTransfer));
+    const i = JSON.parse(mine);
+    if (i.element_id !== element.id) {
+      run("Could not add it", async () => setNaming((await dp.addElementImage(element.id, i.file_key, look?.id ?? null))[0]?.id ?? null));
+    }
+    else if ((i.look_id ?? null) !== (look?.id ?? null)) save("element_image", i, "look_id", look?.id ?? null);
   };
   return (
     <div className="flex flex-col gap-1">
@@ -128,8 +151,13 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
           ) : <span className="flex-1 font-medium">General</span>}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} actions={actions} onChanged={onChanged} />)}
+      <div className={cn("flex flex-wrap gap-2 rounded-lg outline-none", edit && "focus-visible:ring-2 focus-visible:ring-ring",
+        over && "bg-primary/5 ring-2 ring-primary")}
+        tabIndex={edit ? 0 : undefined} aria-label={edit ? `${look?.name ?? "General"} images: drop or paste images here` : undefined}
+        onDragOver={(e) => { if (edit && (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE))) { e.preventDefault(); setOver(true); } }}
+        onDragLeave={() => setOver(false)} onDrop={edit ? drop : undefined}
+        onPaste={(e) => { if (edit && e.clipboardData.files.length) { e.preventDefault(); add(() => droppedImages(e.clipboardData)); } }}>
+        {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} naming={i.id === naming} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
           <div key={j.id} className="flex size-24 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
             <span className="flex flex-col items-center">making {j.n}…<Cost estimate={j.estimate} done={false} /></span>
@@ -137,7 +165,7 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
         ))}
         {edit && (
           <label className="flex size-24 cursor-pointer items-center justify-center rounded border border-dashed text-center text-xs text-muted-foreground hover:bg-muted">
-            Upload…
+            Upload, drop or paste…
             <input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={upload} disabled={busy} />
           </label>
         )}

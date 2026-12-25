@@ -137,7 +137,3 @@ export const imagePriceLabel = (m: ImageModel, paid: Paid[]): string => {
   if (before) return `about ${price(before.per_unit)} an image, from what you've paid`;
   return m.data.prices?.length ? "priced by tokens: known after the first image" : "price unknown";
 };
-
-/** "≈ $1.00", or "≈ $1.00 (from what you've paid)", or that it can't be told. */
-export const estimateText = (e: Estimate) =>
-  e === null ? "price unknown" : `≈ ${money(e.amount)}${e.from === "paid" ? " (from what you've paid)" : ""}`;

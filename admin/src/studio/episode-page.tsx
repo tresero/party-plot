@@ -1,6 +1,6 @@
 // An episode, clip by clip: who is in each clip (and in which look), its prompt, and its takes (v1, v2, …) from up
-// to three models at a time, to watch side by side and keep or reject. Nothing is generated without a click and a
-// confirmation that names the rough cost. What each person can change, generate or delete follows their role (useMe).
+// to three models at a time, to watch side by side and keep or reject. Nothing is generated without a click on a
+// button that shows the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
@@ -11,10 +11,10 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, useConfirmSpend, usePaid } from "./common";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, usePaid } from "./common";
 import { ModelPicker } from "./model-picker";
 import {
-  defaultResolution, estimateTake, estimateText, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
+  defaultResolution, estimateTake, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
 } from "./models";
 
 const MAX_PICKS = 3;
@@ -71,12 +71,10 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   const notify = useNotify();
   const [update] = useUpdate();
   const { can } = useMe();
-  const confirmSpend = useConfirmSpend();
   const judge = (kept: boolean) =>
     update("take", { id: take.id, data: { kept: take.kept === kept ? null : kept }, previousData: take },
       { onSuccess: onChanged, onError: (e) => notify(errorText(e, "Could not save"), { type: "error" }) });
   const again = async () => {
-    if (!confirmSpend(`Make this take again on ${modelName}, as a new version?`)) return;
     try {
       await dp.retryTake(take.id);
       onChanged();
@@ -144,7 +142,6 @@ const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChan
   const [cont, setCont] = useState(false);
   const { can } = useMe();
   const edit = can("edit");
-  const confirmSpend = useConfirmSpend();
   const save = (field: string, value: unknown) => {
     if (edit && value !== clip[field]) update("clip", { id: clip.id, data: { [field]: value }, previousData: clip }, { onSuccess: onChanged });
   };
@@ -163,8 +160,6 @@ const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChan
   const costs = picked.map(({ p, m }) => estimateTake(m, p.resolution, clip.duration, paid));
   const total = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!.amount, 0) : null;
   const generate = async () => {
-    const what = picked.map(({ p, m }, i) => `${m!.name}${p.resolution ? ` ${p.resolution}` : ""} (${estimateText(costs[i])})`);
-    if (!confirmSpend(`Generate C${pad(clip.number)} on:\n\n${what.join("\n")}\n\nTotal ${total === null ? "unknown" : `≈ ${money(total)}`}.`)) return;
     setBusy(true);
     try {
       await dp.createTakes(clip.id, picked.map(({ p }, i) => ({ ...p, estimate: costs[i]?.amount })), cont);
