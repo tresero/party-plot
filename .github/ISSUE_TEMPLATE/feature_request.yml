@@ -1,0 +1,35 @@
+name: Feature request
+description: Something Party Plot should do, or do better.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The job, in your own words, e.g. "turn a novel chapter into an episode script".
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How you do it today
+      description: The workaround, or what gets in the way (TopView, Higgsfield, by hand…).
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Screens, steps or examples. Sketches and screenshots welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where in Party Plot
+      multiple: true
+      options:
+        - Scripts and import
+        - Library (characters, locations, looks)
+        - Clips and takes
+        - Models and cost
+        - People, roles and workspaces
+        - Settings and storage
+        - Something else

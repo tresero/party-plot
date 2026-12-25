@@ -1,0 +1,33 @@
+name: Bug report
+description: Something in Party Plot isn't working.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Never paste an OpenRouter key, a bucket secret, a sign-in link or a token here; the repo is public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead. Include the error message if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      placeholder: |
+        1. Open a series' Library
+        2. Upload an image into a look
+        3. …
+  - type: input
+    id: where
+    attributes:
+      label: Page or address
+      placeholder: e.g. /series/6/library
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: e.g. Safari on a Mac
