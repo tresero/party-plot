@@ -160,9 +160,11 @@ export const SeriesPage = () => {
           aria-label="Aspect ratio" disabled={!edit} className="rounded border bg-background px-2 py-1 text-sm">
           {ASPECTS.map((a) => <option key={a.id}>{a.id}</option>)}
         </select>
-        <span className="text-sm text-muted-foreground">spent {money(series.spent)}</span>
+        <span className="text-sm text-muted-foreground" title="What OpenRouter charged for this series' takes and library images">
+          spent {money(series.spent)} (takes {money(series.spent_on_takes)} · library {money(series.spent_on_library)})
+        </span>
         <DeleteButton resource="series" record={series}
-          what={`the series ${series.title}, with every episode, clip, take and library entry in it (the files stay in the bucket)`}
+          what={`the series ${series.title}, with every episode, clip, take and library entry in it, and their files in the bucket`}
           onDeleted={() => navigate("/series")} />
       </div>
       <SeriesTabs seriesId={id} active="episodes" />

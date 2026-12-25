@@ -1,7 +1,7 @@
 // Library images generated from text: claim a pending plot.image_job, call OpenRouter, save each image to the bucket
 // and add it to the element. Like takes, a job is sent once; one cut off mid-request is marked failed.
 import { message, one, pool } from './db.ts';
-import { generateImages, type ImageRequest } from './openrouter.ts';
+import { preferringNoTraining, generateImages, type ImageRequest } from './openrouter.ts';
 import { imageDataUrl, saveBytes } from './storage.ts';
 
 type Job = {
@@ -36,17 +36,20 @@ async function run(job: Job): Promise<void> {
       );
     }
   }
-  const { images, cost } = await generateImages(job.workspace_id, req);
+  const { images, cost, generationId } = await preferringNoTraining('plot.image_model', job.model,
+    (provider) => generateImages(job.workspace_id, { ...req, provider }));
   if (!images.length) throw new Error('The model sent back no images');
   for (const img of images) {
     const key = await saveBytes(job.workspace_id, img.bytes, img.type);
     await pool.query(
-      `INSERT INTO plot.element_image (workspace_id, element_id, look_id, file_key, prompt, model, cost)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [job.workspace_id, job.element_id, job.look_id, key, job.prompt, job.model, cost === null ? null : cost / images.length],
+      `INSERT INTO plot.element_image (workspace_id, element_id, look_id, file_key, prompt, model, cost, job_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [job.workspace_id, job.element_id, job.look_id, key, job.prompt, job.model, cost === null ? null : cost / images.length,
+       job.id],
     );
   }
-  await pool.query(`UPDATE plot.image_job SET status = 'completed', cost = $2 WHERE id = $1`, [job.id, cost]);
+  await pool.query(`UPDATE plot.image_job SET status = 'completed', cost = $2, generation_id = $3 WHERE id = $1`,
+    [job.id, cost, generationId]);
   console.log(`image job ${job.id}: ${images.length} image(s) ($${cost ?? '?'})`);
 }
 

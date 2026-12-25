@@ -43,6 +43,7 @@ export const App = () => (
     <Resource name="video_model" />
     <Resource name="image_model" />
     <Resource name="model_stats" />
+    <Resource name="model_cost" />
     <Resource name="role" />
     <Resource name="permission" />
     <Resource name="workspace" />

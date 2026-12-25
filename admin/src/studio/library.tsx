@@ -15,8 +15,9 @@ import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
-import { byPart, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs, useConfirmSpend } from "./common";
-import { money } from "./models";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs, useConfirmSpend, usePaid } from "./common";
+import { ModelPicker } from "./model-picker";
+import { estimateImages, estimateText, imagePriceLabel, isFreeImage, money, type ImageModel } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -39,8 +40,9 @@ const startingPrompt = (element: Rec, look: Rec | undefined) =>
     .filter(Boolean).join("\n\n");
 
 const GenerateImages = ({ element, looks, aspect, models, hasImages, onQueued }: {
-  element: Rec; looks: Rec[]; aspect: string; models: Rec[]; hasImages: boolean; onQueued: () => void;
+  element: Rec; looks: Rec[]; aspect: string; models: ImageModel[]; hasImages: boolean; onQueued: () => void;
 }) => {
+  const paid = usePaid();
   const notify = useNotify();
   const [create] = useCreate();
   const confirmSpend = useConfirmSpend();
@@ -55,11 +57,15 @@ const GenerateImages = ({ element, looks, aspect, models, hasImages, onQueued }:
     setLookId(id);
     setPrompt(startingPrompt(element, looks.find((l) => l.id === id)));
   };
+  const chosen = models.find((m) => m.id === model);
+  const cost = estimateImages(chosen, n, paid);
+  const choices = models.map((m) => ({ id: m.id, name: m.name, free: isFreeImage(m.data), trains: m.trains, price: imagePriceLabel(m, paid) }));
   const go = () => {
     const what = `${n} image${n > 1 ? "s" : ""} of ${element.name}${look ? ` (${look.name})` : ""}`;
-    if (!confirmSpend(`Generate ${what} on ${model}?`)) return;
+    if (!confirmSpend(`Generate ${what} on ${chosen?.name ?? model}? ${estimateText(cost)}.`)) return;
     localStorage.setItem(IMAGE_MODEL_KEY, model);
-    create("image_job", { data: { element_id: element.id, look_id: lookId, model, prompt, aspect_ratio: ratio, n, use_existing: useExisting } },
+    create("image_job", { data: { element_id: element.id, look_id: lookId, model, prompt, aspect_ratio: ratio, n, use_existing: useExisting,
+      estimate: cost?.amount ?? null } },
       { onSuccess: onQueued, onError: (e) => notify(errorText(e, "Could not queue it"), { type: "error" }) });
   };
   return (
@@ -75,10 +81,7 @@ const GenerateImages = ({ element, looks, aspect, models, hasImages, onQueued }:
         )}
         <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={4} className="text-xs" />
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect value={model} onChange={(e) => setModel(e.target.value)} aria-label="Image model" className="max-w-52">
-            {!models.some((m) => m.id === model) && <option value={model}>{model}</option>}
-            {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </NativeSelect>
+          <ModelPicker choices={choices} value={model} onPick={setModel} placeholder="Pick a model" label="Image model" />
           <NativeSelect value={ratio} onChange={(e) => setRatio(e.target.value)} aria-label="Shape">
             {["3:4", "9:16", "1:1", "16:9"].map((a) => <option key={a}>{a}</option>)}
           </NativeSelect>
@@ -90,7 +93,7 @@ const GenerateImages = ({ element, looks, aspect, models, hasImages, onQueued }:
             <input type="checkbox" checked={useExisting} disabled={!hasImages} onChange={(e) => setUseExisting(e.target.checked)} />
             match existing
           </label>
-          <Button size="sm" onClick={go} disabled={!prompt.trim()}>Generate</Button>
+          <Button size="sm" onClick={go} disabled={!prompt.trim()}>Generate{cost ? ` · ≈ ${money(cost.amount)}` : ""}</Button>
         </div>
       </div>
     </details>
@@ -149,6 +152,7 @@ const ImageTile = ({ image: i, looks, actions: { edit, save, run }, onChanged }:
           {looks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         </select>
       )}
+      {i.model && <Cost cost={i.cost} estimate={i.estimate} done className="text-center text-[10px] leading-tight" />}
       <div className="flex">
         <a href={i.download_url} title={`Download ${i.name}`} aria-label={`Download ${i.name}`}
           className={buttonVariants({ size: "xs", variant: "ghost" })}><Download /></a>
@@ -191,7 +195,7 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
         {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
           <div key={j.id} className="flex size-20 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
-            making {j.n}…
+            <span className="flex flex-col items-center">making {j.n}…<Cost estimate={j.estimate} done={false} /></span>
           </div>
         ))}
         {edit && (
@@ -225,7 +229,7 @@ const AddLook = ({ elementId, onAdded }: { elementId: number; onAdded: () => voi
 };
 
 const ElementCard = ({ element, images, looks, jobs, aspect, imageModels, shown, onToggle, onChanged }: {
-  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; aspect: string; imageModels: Rec[]; shown: boolean;
+  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; aspect: string; imageModels: ImageModel[]; shown: boolean;
   onToggle?: () => void; onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
@@ -364,7 +368,7 @@ export const LibraryPage = () => {
   // A search opens everything it finds.
   const isShown = (e: Rec) => !!q || (toggled[e.id] ?? e.part === "main");
   const card = (e: Rec) => (
-    <ElementCard key={e.id} element={e} aspect={series.aspect_ratio} imageModels={imageModels ?? []}
+    <ElementCard key={e.id} element={e} aspect={series.aspect_ratio} imageModels={(imageModels ?? []) as ImageModel[]}
       images={of(images, e)} looks={of(looks, e)} jobs={of(jobs, e)} shown={isShown(e)} onChanged={refetch}
       onToggle={q ? undefined : () => setToggled({ ...toggled, [e.id]: !isShown(e) })} />
   );

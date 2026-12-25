@@ -11,8 +11,11 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, DeleteButton, errorText, NativeSelect, pad, useConfirmSpend } from "./common";
-import { defaultResolution, estimate, money, snapDuration, sortModels, type VideoModel } from "./models";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, useConfirmSpend, usePaid } from "./common";
+import { ModelPicker } from "./model-picker";
+import {
+  defaultResolution, estimateTake, estimateText, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
+} from "./models";
 
 const MAX_PICKS = 3;
 const PICKS_KEY = "partyplot.videoPicks";
@@ -29,7 +32,10 @@ const loadPicks = (): Pick[] => {
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const ModelPicks = ({ models, picks, setPicks }: { models: VideoModel[]; picks: Pick[]; setPicks: (p: Pick[]) => void }) => {
+const ModelPicks = ({ models, paid, picks, setPicks }: {
+  models: VideoModel[]; paid: Paid[]; picks: Pick[]; setPicks: (p: Pick[]) => void;
+}) => {
+  const choices = models.map((m) => ({ id: m.id, name: m.name, free: isFreeVideo(m.data), trains: m.trains, price: videoPriceLabel(m, paid) }));
   const change = (i: number, model: string) => {
     const m = models.find((x) => x.id === model);
     const next = [...picks];
@@ -44,11 +50,9 @@ const ModelPicks = ({ models, picks, setPicks }: { models: VideoModel[]; picks: 
       {slots.map((p, i) => {
         const m = models.find((x) => x.id === p.model);
         return (
-          <span key={i} className="flex gap-1">
-            <NativeSelect value={p.model} onChange={(e) => change(i, e.target.value)} aria-label={`Model ${i + 1}`}>
-              <option value="">{p.model ? "— remove —" : "+ model"}</option>
-              {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-            </NativeSelect>
+          <span key={i} className="flex items-center gap-1">
+            <ModelPicker choices={choices} value={p.model} onPick={(id) => change(i, id)} onRemove={() => change(i, "")}
+              placeholder="+ model" label={`Model ${i + 1}`} />
             {m?.data.supported_resolutions?.length ? (
               <NativeSelect value={p.resolution} aria-label="Resolution"
                 onChange={(e) => setPicks(picks.map((q, j) => (j === i ? { ...q, resolution: e.target.value } : q)))}>
@@ -95,7 +99,7 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
       <div className="flex justify-between">
         <strong>v{take.version}</strong>
         <span className="truncate px-1" title={take.model}>{modelName}</span>
-        <span>{money(take.cost)}</span>
+        <Cost cost={take.cost} estimate={take.estimate} done={take.status === "completed" || take.status === "failed"} />
       </div>
       <div className="flex justify-between text-muted-foreground">
         <span>{[p.duration && `${p.duration}s`, p.resolution].filter(Boolean).join(" · ")}{take.inputs?.first_frame ? " · continues" : ""}</span>
@@ -130,8 +134,8 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   );
 });
 
-const ClipSection = ({ clip, takes, elements, looks, models, picks, onChanged }: {
-  clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; picks: Pick[]; onChanged: () => void;
+const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChanged }: {
+  clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; paid: Paid[]; picks: Pick[]; onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
   const notify = useNotify();
@@ -156,14 +160,14 @@ const ClipSection = ({ clip, takes, elements, looks, models, picks, onChanged }:
     clip.element_ids.includes(eid) ? clip.element_ids.filter((x: number) => x !== eid) : [...clip.element_ids, eid]));
   const setLook = (eid: number, lookId: number | null) => saving(() => dp.setClipLook(clip.id, eid, lookId));
   const picked = picks.map((p) => ({ p, m: models.find((x) => x.id === p.model) })).filter((x) => x.m);
-  const costs = picked.map(({ p, m }) => estimate(m!.data, p.resolution, clip.duration));
-  const total = costs.every((c) => c !== null) ? costs.reduce((a, b) => a! + b!, 0) : null;
+  const costs = picked.map(({ p, m }) => estimateTake(m, p.resolution, clip.duration, paid));
+  const total = costs.every((c) => c !== null) ? costs.reduce((a, c) => a + c!.amount, 0) : null;
   const generate = async () => {
-    const what = picked.map(({ p, m }, i) => `${m!.name}${p.resolution ? ` ${p.resolution}` : ""} (${costs[i] === null ? "price unknown" : `≈ ${money(costs[i])}`})`);
+    const what = picked.map(({ p, m }, i) => `${m!.name}${p.resolution ? ` ${p.resolution}` : ""} (${estimateText(costs[i])})`);
     if (!confirmSpend(`Generate C${pad(clip.number)} on:\n\n${what.join("\n")}\n\nTotal ${total === null ? "unknown" : `≈ ${money(total)}`}.`)) return;
     setBusy(true);
     try {
-      await dp.createTakes(clip.id, picked.map(({ p }) => p), cont);
+      await dp.createTakes(clip.id, picked.map(({ p }, i) => ({ ...p, estimate: costs[i]?.amount })), cont);
       onChanged();
     } catch (e) {
       notify(errorText(e, "Could not queue the takes"), { type: "error" });
@@ -261,6 +265,7 @@ export const EpisodePage = () => {
   const { data: looks } = useGetList("look", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
   const { data: rawModels } = useGetList("video_model", { pagination: all, sort: { field: "name", order: "ASC" } });
   const models = sortModels((rawModels ?? []) as VideoModel[]);
+  const paid = usePaid();
   const { can } = useMe();
   const [picks, setPicksState] = useState<Pick[]>(loadPicks);
   const setPicks = (p: Pick[]) => {
@@ -282,13 +287,13 @@ export const EpisodePage = () => {
       </div>
       {can("generate") && (
         <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">
-          <ModelPicks models={models} picks={known} setPicks={setPicks} />
+          <ModelPicks models={models} paid={paid} picks={known} setPicks={setPicks} />
         </div>
       )}
       {(clips ?? []).map((c) => (
         <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)}
           elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
-          models={models} picks={known} onChanged={onChanged} />
+          models={models} paid={paid} picks={known} onChanged={onChanged} />
       ))}
     </div>
   );

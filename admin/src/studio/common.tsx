@@ -1,11 +1,11 @@
 // Small pieces the studio pages share.
 import { Link } from "react-router-dom";
-import { useDelete, useGetOne, useNotify, type Identifier } from "ra-core";
+import { useDelete, useGetList, useGetOne, useNotify, type Identifier } from "ra-core";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { money } from "./models";
+import { money, price, type Paid } from "./models";
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -65,4 +65,22 @@ export const useConfirmSpend = () => {
   const limit = mine?.monthly_limit == null ? ""
     : ` You have spent ${money(mine.spent_this_month)} of your ${money(mine.monthly_limit)} this month.`;
   return (what: string) => window.confirm(`${what}\n\nIt is paid with this workspace's OpenRouter key.${limit}`);
+};
+
+/** What this workspace has really paid per model (api.model_cost), for estimates the price list can't give. */
+export const usePaid = (): Paid[] =>
+  (useGetList("model_cost", { pagination: { page: 1, perPage: 1000 }, sort: { field: "id", order: "ASC" } }).data ?? []) as Paid[];
+
+/** What something cost (what OpenRouter charged), with its estimate beside it; while it is being made, the estimate. */
+export const Cost = ({ cost, estimate, done, className }: {
+  cost?: number | null; estimate?: number | null; done: boolean; className?: string;
+}) => {
+  if (!done) return estimate == null ? null : <span className={cn("text-muted-foreground", className)} title="Estimated">≈ {price(estimate)}</span>;
+  return (
+    <span className={className}
+      title={`What OpenRouter charged${cost == null ? ": not known (yet)" : ""}${estimate == null ? "" : `; estimated ${price(estimate)}`}`}>
+      {cost == null ? "—" : price(cost)}
+      {estimate != null && <span className="text-muted-foreground"> · est. {price(estimate)}</span>}
+    </span>
+  );
 };

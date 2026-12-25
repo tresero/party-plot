@@ -50,7 +50,7 @@ export const FIELDS: Record<string, (d: Record<string, unknown>) => Record<strin
   look: trimAll(only("element_id", "name", "description")),
   element_image: trimAll(only("name", "look_id")),
   take: only("kept"),
-  image_job: only("element_id", "look_id", "model", "prompt", "aspect_ratio", "n", "use_existing"),
+  image_job: only("element_id", "look_id", "model", "prompt", "aspect_ratio", "n", "use_existing", "estimate"),
 };
 
 const byResource: Record<string, DataProvider> = Object.fromEntries(
@@ -65,7 +65,8 @@ const rpc = async <T,>(name: string, body: unknown): Promise<T> => {
 export type PasskeyInvite = { url: string; expires_at: string };
 /** Someone added to a workspace: a sign-in link when they have no passkey yet, none when they already sign in. */
 export type Added = { id: string; invite: PasskeyInvite | null };
-export type Pick = { model: string; resolution?: string };
+/** A model for a take, and what it was estimated to cost when queued (kept with the take). */
+export type Pick = { model: string; resolution?: string; estimate?: number };
 export type Storage = {
   endpoint: string; bucket: string; access_key_id: string; secret_access_key?: string; region: string; prefix: string;
   path_style: boolean;

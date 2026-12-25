@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { compileTake, type ClipElement, type Inputs } from './compile.ts';
 import { many, message, one, pool } from './db.ts';
-import { download, OpenRouterError, pollVideo, submitVideo, type VideoModel, type VideoRequest } from './openrouter.ts';
+import { preferringNoTraining, download, OpenRouterError, pollVideo, submitVideo, type VideoModel, type VideoRequest } from './openrouter.ts';
 import { imageDataUrl, saveFile, signUrl } from './storage.ts';
 
 const run = promisify(execFile);
@@ -113,7 +113,9 @@ export async function submitPending(): Promise<void> {
       continue;
     }
     try {
-      const job = await submitVideo(t.workspace_id, await toRequest(t, compiled));
+      const req = await toRequest(t, compiled);
+      const job = await preferringNoTraining('plot.video_model', t.model,
+        (provider) => submitVideo(t.workspace_id, { ...req, provider }));
       await setTake(t.id, { job_id: job.id, status: 'in_progress' });
       console.log(`take ${t.id} (v${t.version}) sent to ${t.model} as ${job.id}`);
     } catch (err) {
@@ -134,7 +136,7 @@ async function lastFrame(video: string, dir: string): Promise<string> {
   return out;
 }
 
-async function finish(t: Take & { job_id: string }, url: string, cost: number | null): Promise<void> {
+async function finish(t: Take & { job_id: string }, url: string, cost: number | null, generationId: string | null): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'partyplot-'));
   try {
     const video = join(dir, 'take.mp4');
@@ -146,7 +148,7 @@ async function finish(t: Take & { job_id: string }, url: string, cost: number | 
     } catch (err) {
       console.error(`take ${t.id}: no last frame (${message(err)})`);
     }
-    await setTake(t.id, { status: 'completed', cost, video_key: videoKey, last_frame_key: frameKey, finished_at: new Date() });
+    await setTake(t.id, { status: 'completed', cost, generation_id: generationId, video_key: videoKey, last_frame_key: frameKey, finished_at: new Date() });
     console.log(`take ${t.id} done → ${videoKey} ($${cost ?? '?'})`);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -158,10 +160,11 @@ export async function pollInProgress(): Promise<void> {
     try {
       const job = await pollVideo(t.workspace_id, t.job_id);
       const cost = job.usage?.cost ?? null;
+      const generationId = job.generation_id ?? null;
       if (job.status === 'completed') {
-        await finish(t, job.unsigned_urls![0], cost);
+        await finish(t, job.unsigned_urls![0], cost, generationId);
       } else if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'expired') {
-        await setTake(t.id, { status: 'failed', cost, error: `${job.status}: ${JSON.stringify(job.error ?? '')}`, finished_at: new Date() });
+        await setTake(t.id, { status: 'failed', cost, generation_id: generationId, error: `${job.status}: ${JSON.stringify(job.error ?? '')}`, finished_at: new Date() });
       }
     } catch (err) {
       // Poll, download or upload trouble: it stays in_progress and is tried again; the job id is safe in the table.

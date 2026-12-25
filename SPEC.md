@@ -50,6 +50,13 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   `generate_audio` only where the model lists it; reference-image budget per model (HappyWan
   50, others 4 until proven); voice links only to models that take audio; first frame only
   where supported; a reference legend appended to the prompt.
+- **Costs**: every model picker shows each model's price (per second of video at its default resolution, per image),
+  Free, and "Trains on your data". Generate shows the estimate; each take and image then shows what OpenRouter
+  charged next to it. Prices come from OpenRouter's lists; a model priced by tokens is estimated from what the
+  workspace has already paid for it (`api.model_cost`). When an answer carries no cost, the worker looks it up by
+  generation id (`GET /api/v1/generation`). A series shows its spending, split into takes and library images.
+- **Training**: every request asks first for hosts that don't train on what they're sent (`data_collection: deny`);
+  a model with none is marked "Trains on your data" and sent again allowing them. Nothing is refused.
 - **Files** go to each workspace's own S3-compatible bucket, named by their SHA-256, and are
   read through presigned links. Names are in the app: a take downloads as `E03-C02-v4-alibaba-happywan.mp4` for
   Resolve, a library image under the name it is given (`Jon-3-4-body.png`). When nothing refers to a file any more
@@ -64,7 +71,7 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
 
 `series → episodes → clips → takes`, plus `elements → element_images`, `clip_elements` and
 `image_jobs`, all kept per workspace by row security. See `db/migrations/`. `take` is also the queue (`FOR UPDATE SKIP LOCKED`). A take records exactly
-what was sent (prompt, params, inputs) and what came back (job id, cost, file).
+what was sent (prompt, params, inputs), its estimate, and what came back (job id, generation id, cost, file).
 
 Persistence exists because generation is async and takes minutes: losing a `job_id` to a
 restart means paying for a clip you can't retrieve. A take interrupted mid-submit is marked
@@ -78,7 +85,9 @@ POST /api/v1/videos                 submit; 202 + job id
 GET  /api/v1/videos/{id}            poll
 GET  unsigned_urls[0]               download (authenticated)
 GET  /api/v1/images/models          image models (public)
-POST /api/v1/images                 text/image → image, synchronous
+GET  /api/v1/images/models/{id}/endpoints   each image model's prices (public)
+POST /api/v1/images                 text/image → image, synchronous; X-Generation-Id header
+GET  /api/v1/generation?id=…        what a generation cost, when its answer didn't say
 ```
 
 - Reference images can be base64 data URLs. **Audio and video references must be `https://`

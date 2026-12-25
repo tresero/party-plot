@@ -24,6 +24,11 @@ const PNG = readFileSync(join(dir, 'p.png'));
 // Fake OpenRouter ---------------------------------------------------------------------------------
 const sent: { path: string; body: any }[] = [];
 let jobs = 0;
+let images = 0;
+// Models whose every host may train: OpenRouter refuses a request for one that denies that, before anything is made.
+const trainsOnly = new Set<string>();
+const refused = { error: { code: 404, message: 'No endpoints found matching your data policy',
+  metadata: { failed_routing_step: 'Filter by Data Policy' } } };
 const body = async (req: IncomingMessage) => {
   let s = '';
   for await (const c of req) s += c;
@@ -33,17 +38,32 @@ const fake = createServer(async (req, res) => {
   const json = (v: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(v));
   if (req.url === '/api/v1/videos/models') return res.end(fixture('video-models.json'));
   if (req.url === '/api/v1/images/models') return res.end(fixture('image-models.json'));
+  if (req.url === '/api/v1/images/models/google/gemini-nano-banana-3/endpoints') {
+    return json({ endpoints: [{ pricing: [{ billable: 'output_image', unit: 'token', cost_usd: 0.00003 },
+      { billable: 'input_image', unit: 'token', cost_usd: 3e-7 }] }] });
+  }
   if (req.headers.authorization !== `Bearer ${KEY}`) return res.writeHead(401).end("not this workspace's key");
   if (req.method === 'POST' && req.url === '/api/v1/videos') {
-    sent.push({ path: req.url, body: await body(req) });
+    const b = await body(req);
+    sent.push({ path: req.url, body: b });
+    if (trainsOnly.has(b.model) && b.provider?.data_collection === 'deny') return res.writeHead(404).end(JSON.stringify(refused));
     return json({ id: `job-${++jobs}`, status: 'pending' });
   }
   const poll = req.url?.match(/^\/api\/v1\/videos\/(job-\d+)$/);
-  if (poll) return json({ id: poll[1], status: 'completed', unsigned_urls: [`${origin}/content/${poll[1]}`], usage: { cost: 1.25 } });
+  if (poll) {
+    return json({ id: poll[1], status: 'completed', unsigned_urls: [`${origin}/content/${poll[1]}`], generation_id: `gen-vid-${poll[1]}`,
+      usage: { cost: 1.25 } });
+  }
+  if (req.url === '/api/v1/generation?id=gen-img-2') return json({ data: { total_cost: 0.05 } });
+  if (req.url?.startsWith('/api/v1/generation?id=')) return res.writeHead(404).end('{"error":{"message":"Not found"}}');
   if (req.url?.startsWith('/content/')) return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(VIDEO);
   if (req.method === 'POST' && req.url === '/api/v1/images') {
-    sent.push({ path: req.url, body: await body(req) });
-    return json({ data: [{ b64_json: PNG.toString('base64'), media_type: 'image/png' }], usage: { cost: 0.04 } });
+    const b = await body(req);
+    sent.push({ path: req.url, body: b });
+    // Some answers carry no cost: it is in OpenRouter's record of the generation (/api/v1/generation).
+    const usage = /no cost/.test(b.prompt) ? undefined : { cost: 0.04 };
+    res.writeHead(200, { 'Content-Type': 'application/json', 'X-Generation-Id': `gen-img-${++images}` });
+    return res.end(JSON.stringify({ data: [{ b64_json: PNG.toString('base64'), media_type: 'image/png' }], usage }));
   }
   res.writeHead(404).end();
 });
@@ -63,6 +83,7 @@ let w: {
   saveBytes: (ws: number, b: Buffer, t: string) => Promise<string>;
   signUrl: (ws: number, m: 'GET' | 'PUT', k: string) => Promise<string>;
   removeUnusedFiles: () => Promise<void>;
+  fillMissingCosts: () => Promise<void>;
   pool: pg.Pool;
 };
 const q = async <T extends pg.QueryResultRow = any>(sql: string, p: unknown[] = []) => (await admin.query<T>(sql, p)).rows;
@@ -81,8 +102,9 @@ before(async () => {
   const images = await import('../src/images.ts');
   const models = await import('../src/models.ts');
   const storage = await import('../src/storage.ts');
+  const costs = await import('../src/costs.ts');
   const db = await import('../src/db.ts');
-  w = { ...takes, ...images, ...models, ...storage, pool: db.pool };
+  w = { ...takes, ...images, ...models, ...storage, ...costs, pool: db.pool };
 
   // Someone who may generate, in a workspace of their own with a bucket and an OpenRouter key; this connection acts
   // as them, the way PostgREST does, so the database's checks on queuing work apply.
@@ -110,6 +132,8 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   await w.refreshModels();
   assert.deepEqual((await q(`SELECT id FROM plot.video_model ORDER BY id`)).map((r) => r.id),
     ['alibaba/happywan', 'google/veo-3.1-lite', 'meta/muse-video-2']);
+  const [banana] = await q(`SELECT data FROM plot.image_model WHERE id = 'google/gemini-nano-banana-3'`);
+  assert.deepEqual(banana.data.prices, [{ billable: 'output_image', unit: 'token', cost_usd: 0.00003 }], 'image prices, output only');
 
   // A series with two clips and Marta, who has a reference image and a voice.
   const [{ id: series }] = await q(`INSERT INTO plot.series (workspace_id, title) VALUES ($1, 'Test') RETURNING id`, [ws]);
@@ -135,8 +159,11 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.match(req.input_references[0].image_url.url, /^data:image\/png;base64,/);
   assert.match(req.input_references[1].audio_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/audio\/.*X-Amz-Signature=/);
   assert.match(req.prompt, /References — image 1: Marta \(character\); audio 1: Marta's voice\.$/);
+  assert.deepEqual(req.provider, { data_collection: 'deny' }, 'hosts that train are refused');
   let [take] = await q(`SELECT * FROM plot.take WHERE id = $1`, [v1.id]);
   assert.equal(take.status, 'in_progress');
+  assert.equal((await q(`SELECT trains FROM plot.video_model WHERE id = 'alibaba/happywan'`))[0].trains, false,
+    'a host that doesn\'t train took it');
   assert.equal(take.job_id, `job-${jobs}`);
   assert.deepEqual(take.inputs.images, [{ key: imageKey, label: 'Marta (character)' }]);
 
@@ -144,6 +171,7 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   [take] = await q(`SELECT * FROM plot.take WHERE id = $1`, [v1.id]);
   assert.equal(take.status, 'completed');
   assert.equal(Number(take.cost), 1.25);
+  assert.equal(take.generation_id, `gen-vid-${take.job_id}`);
   assert.match(take.video_key, /^worker-test\/videos\/[0-9a-f]{64}\.mp4$/);
   assert.match(take.last_frame_key, /^worker-test\/images\/[0-9a-f]{64}\.png$/);
   const saved = Buffer.from(await (await fetch(await w.signUrl(ws, 'GET', take.video_key))).arrayBuffer());
@@ -174,14 +202,36 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.equal((await q(`SELECT status FROM plot.take WHERE clip_id = $1 AND version = 4`, [c2.id]))[0].status, 'failed');
 
   // Library images from text.
-  await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, use_existing)
-           VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', true)`, [ws, marta]);
+  await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, use_existing, estimate)
+           VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', true, 0.039)`, [ws, marta]);
   await w.runImageJobs();
   assert.match(sent.at(-1)!.body.input_references[0].image_url.url, /^data:image\/png;base64,/);
-  const imgs = await q(`SELECT model, cost, is_primary FROM plot.element_image WHERE element_id = $1 ORDER BY id`, [marta]);
+  assert.deepEqual(sent.at(-1)!.body.provider, { data_collection: 'deny' });
+  const imgs = await q(`SELECT model, cost, estimate, is_primary FROM api.element_image WHERE element_id = $1 ORDER BY id`, [marta]);
   assert.equal(imgs.length, 2);
-  assert.deepEqual([imgs[1].model, Number(imgs[1].cost), imgs[1].is_primary], ['google/gemini-nano-banana-3', 0.04, false]);
+  assert.deepEqual([imgs[1].model, Number(imgs[1].cost), Number(imgs[1].estimate), imgs[1].is_primary],
+    ['google/gemini-nano-banana-3', 0.04, 0.039, false], 'the image keeps what it cost next to its estimate');
+  assert.equal((await q(`SELECT generation_id FROM plot.image_job WHERE element_id = $1`, [marta]))[0].generation_id, 'gen-img-1');
+
+  // An answer without a cost: the worker looks it up in OpenRouter's record of the generation.
+  const [late] = await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt)
+                          VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, no cost given') RETURNING id`, [ws, marta]);
+  await w.runImageJobs();
+  assert.equal((await q(`SELECT cost FROM plot.image_job WHERE id = $1`, [late.id]))[0].cost, null);
+  await w.fillMissingCosts();
+  assert.equal(Number((await q(`SELECT cost FROM plot.image_job WHERE id = $1`, [late.id]))[0].cost), 0.05);
+  assert.equal(Number((await q(`SELECT cost FROM plot.element_image WHERE job_id = $1`, [late.id]))[0].cost), 0.05, 'and its image');
   assert.equal((await q(`SELECT status FROM plot.image_job WHERE element_id = $1`, [marta]))[0].status, 'completed');
+
+  // A model whose every host trains is marked as training and made anyway.
+  trainsOnly.add('veo-test');
+  await q(`UPDATE plot.video_model SET id = 'veo-test' WHERE id = 'google/veo-3.1-lite'`);
+  const [veo] = await q(`INSERT INTO plot.take (workspace_id, clip_id, version, model) VALUES ($1, $2, 5, 'veo-test') RETURNING id`, [ws, c2.id]);
+  await w.submitPending();
+  assert.deepEqual(sent.slice(-2).map((x) => x.body.provider.data_collection), ['deny', 'allow'], 'asked without training first');
+  assert.equal((await q(`SELECT status FROM plot.take WHERE id = $1`, [veo.id]))[0].status, 'in_progress');
+  assert.equal((await q(`SELECT trains FROM plot.video_model WHERE id = 'veo-test'`))[0].trains, true, 'it is marked as training');
+  await q(`UPDATE plot.take SET status = 'failed' WHERE id = $1`, [veo.id]);
 
   // Looks: in clip 1 Marta is at the gala, so the gala image goes first with the general ones, never the casual one.
   const [gala, casual] = await q(`INSERT INTO plot.look (workspace_id, element_id, name, description)
