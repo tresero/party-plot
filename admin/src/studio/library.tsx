@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { ChevronDown, ChevronUp, Download, ImagePlus, RotateCcw, Search, Star } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, ImagePlus, RotateCcw, Search, Star, Upload } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -105,36 +105,57 @@ const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onCh
   );
 };
 
-/** The images of one look (or the general ones, look undefined), with uploading into it. */
-const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChanged }: {
-  element: Rec; look?: Rec; images: Rec[]; jobs: Rec[]; looks: Rec[]; titled: boolean; actions: Actions; onChanged: () => void;
-}) => {
+const IMAGE_TYPES = "image/png,image/jpeg,image/webp";
+
+/** Adding images to one look of an element (look undefined: the general ones) by upload, drop or paste. A library
+ *  image dragged here moves to this look (same element) or is added to this element too, with no upload; anything
+ *  else is a file or a picture from another tab. added gets each new image's id, so its name can be typed. */
+const useGallery = (element: Rec, look: Rec | undefined, { edit, save, run }: Actions, added: (id: number) => void) => {
   const dp = useDataProvider<StudioDataProvider>();
-  const { edit, busy, save, run } = actions;
   const [over, setOver] = useState(false);
-  // The last image added here, so its name can be typed straight away.
-  const [naming, setNaming] = useState<number | null>(null);
+  const lookId = look?.id ?? null;
+  const put = async (key: string) => {
+    const [i] = await dp.addElementImage(element.id, key, lookId);
+    if (i) added(i.id);
+  };
   const add = (files: () => Promise<File[]>) => run("The upload failed", async () => {
-    for (const f of await files()) setNaming((await dp.addElementImage(element.id, await uploadFile(dp, f), look?.id ?? null))[0]?.id ?? null);
+    for (const f of await files()) await put(await uploadFile(dp, f));
   });
   const upload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = [...(e.target.files ?? [])];
     e.target.value = "";
     add(async () => files);
   };
-  // A library image dragged here moves to this look (same element) or is added to this element too (no upload);
-  // anything else is a file or a picture from another tab.
   const drop = (e: React.DragEvent) => {
     e.preventDefault();
     setOver(false);
     const mine = e.dataTransfer.getData(DRAG_TYPE);
     if (!mine) return add(() => droppedImages(e.dataTransfer));
     const i = JSON.parse(mine);
-    if (i.element_id !== element.id) {
-      run("Could not add it", async () => setNaming((await dp.addElementImage(element.id, i.file_key, look?.id ?? null))[0]?.id ?? null));
-    }
-    else if ((i.look_id ?? null) !== (look?.id ?? null)) save("element_image", i, "look_id", look?.id ?? null);
+    if (i.element_id !== element.id) run("Could not add it", () => put(i.file_key));
+    else if ((i.look_id ?? null) !== lookId) save("element_image", i, "look_id", lookId);
   };
+  const target = edit ? {
+    tabIndex: 0,
+    onDragOver: (e: React.DragEvent) => {
+      if (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); setOver(true); }
+    },
+    onDragLeave: () => setOver(false),
+    onDrop: drop,
+    onPaste: (e: React.ClipboardEvent) => {
+      if (e.clipboardData.files.length) { e.preventDefault(); add(() => droppedImages(e.clipboardData)); }
+    },
+  } : {};
+  return { over, upload, target };
+};
+
+/** The images of one look (or the general ones, look undefined), taking uploads, drops and pastes. */
+const LookGroup = ({ element, look, images, jobs, looks, titled, naming, onAdded, actions, onChanged }: {
+  element: Rec; look?: Rec; images: Rec[]; jobs: Rec[]; looks: Rec[]; titled: boolean;
+  naming: number | null; onAdded: (id: number) => void; actions: Actions; onChanged: () => void;
+}) => {
+  const { edit, busy, save } = actions;
+  const { over, upload, target } = useGallery(element, look, actions, onAdded);
   return (
     <div className="flex flex-col gap-1">
       {titled && (
@@ -153,10 +174,7 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
       )}
       <div className={cn("flex flex-wrap gap-2 rounded-lg outline-none", edit && "focus-visible:ring-2 focus-visible:ring-ring",
         over && "bg-primary/5 ring-2 ring-primary")}
-        tabIndex={edit ? 0 : undefined} aria-label={edit ? `${look?.name ?? "General"} images: drop or paste images here` : undefined}
-        onDragOver={(e) => { if (edit && (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE))) { e.preventDefault(); setOver(true); } }}
-        onDragLeave={() => setOver(false)} onDrop={edit ? drop : undefined}
-        onPaste={(e) => { if (edit && e.clipboardData.files.length) { e.preventDefault(); add(() => droppedImages(e.clipboardData)); } }}>
+        aria-label={edit ? `${look?.name ?? "General"} images: drop or paste images here` : undefined} {...target}>
         {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} naming={i.id === naming} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
           <div key={j.id} className="flex size-24 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
@@ -166,7 +184,7 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
         {edit && (
           <label className="flex size-24 cursor-pointer items-center justify-center rounded border border-dashed text-center text-xs text-muted-foreground hover:bg-muted">
             Upload, drop or paste…
-            <input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={upload} disabled={busy} />
+            <input type="file" accept={IMAGE_TYPES} multiple hidden onChange={upload} disabled={busy} />
           </label>
         )}
         {!edit && !images.length && <span className="text-sm text-muted-foreground">No images yet.</span>}
@@ -193,14 +211,24 @@ const AddLook = ({ elementId, onAdded }: { elementId: number; onAdded: () => voi
   );
 };
 
-const ElementCard = ({ element, images, looks, jobs, shown, onToggle, onChanged }: {
-  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; shown: boolean; onToggle?: () => void; onChanged: () => void;
+/** naming: the image just added in the library, so its name is ready to type (kept by the page: a card opened by
+ *  adding an image moves to the open block and is made anew). */
+const ElementCard = ({ element, images, looks, jobs, shown, onToggle, naming, onAdded, onChanged }: {
+  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; shown: boolean; onToggle?: () => void;
+  naming: number | null; onAdded: (id: number) => void; onChanged: () => void;
 }) => {
   const panel = useImagePanel();
   const dp = useDataProvider<StudioDataProvider>();
   const actions = useActions(onChanged);
   const { edit, busy, save, run } = actions;
   const { can } = useMe();
+  // Adding an image to a folded card opens it, to show it.
+  const added = (id: number) => {
+    onAdded(id);
+    if (!shown) onToggle?.();
+  };
+  const folded = useGallery(element, undefined, actions, added);
+  const make = () => panel?.start(element, undefined, images.find((i) => i.is_primary));
   const uploadVoice = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = "";
@@ -210,7 +238,9 @@ const ElementCard = ({ element, images, looks, jobs, shown, onToggle, onChanged 
   const failed = jobs.filter((j) => j.status === "failed").slice(0, 1);
   const groups = [undefined, ...looks];
   return (
-    <Card size={shown ? "default" : "sm"}>
+    <Card size={shown ? "default" : "sm"} {...(shown ? {} : folded.target)}
+      aria-label={!shown && edit ? `${element.name}: drop or paste images here` : undefined}
+      className={cn(!shown && "outline-none focus-visible:ring-2 focus-visible:ring-ring", !shown && folded.over && "bg-primary/5 ring-2 ring-primary")}>
       <CardContent className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           {!shown && (element.image_url ? <img src={element.image_url} alt="" className="size-8 rounded object-cover" />
@@ -221,6 +251,16 @@ const ElementCard = ({ element, images, looks, jobs, shown, onToggle, onChanged 
             <span className="text-xs text-muted-foreground">
               {looks.length > 0 && `${looks.length} look${looks.length > 1 ? "s" : ""} · `}{images.length} image{images.length === 1 ? "" : "s"}
             </span>
+          )}
+          {!shown && edit && (
+            <label className={cn(buttonVariants({ size: "xs", variant: "ghost" }), "cursor-pointer")} title="Upload, drop or paste images">
+              <Upload /><span className="sr-only">Upload images of {element.name}</span>
+              <input type="file" accept={IMAGE_TYPES} multiple hidden onChange={folded.upload} disabled={busy} />
+            </label>
+          )}
+          {!shown && panel && can("generate") && (
+            <Button size="xs" variant="ghost" onClick={make} title={`Make an image of ${element.name}`}
+              aria-label={`Make an image of ${element.name}`}><ImagePlus /></Button>
           )}
           <NativeSelect value={element.part} onChange={(e) => save("element", element, "part", e.target.value)} disabled={!edit}
             aria-label="Part" className="h-7 text-xs">
@@ -240,14 +280,15 @@ const ElementCard = ({ element, images, looks, jobs, shown, onToggle, onChanged 
             {groups.map((look) => (
               <LookGroup key={look?.id ?? "general"} element={element} look={look} looks={looks} titled={looks.length > 0}
                 images={images.filter((i) => (i.look_id ?? undefined) === look?.id)}
-                jobs={jobs.filter((j) => (j.look_id ?? undefined) === look?.id)} actions={actions} onChanged={onChanged} />
+                jobs={jobs.filter((j) => (j.look_id ?? undefined) === look?.id)} naming={naming} onAdded={onAdded}
+                actions={actions} onChanged={onChanged} />
             ))}
             {edit && <AddLook elementId={element.id} onAdded={onChanged} />}
             {failed.map((j) => <p key={j.id} className="text-xs text-destructive">Last generation failed: {j.error}</p>)}
             {spent > 0 && <p className="text-xs text-muted-foreground">Images so far: {money(spent)}</p>}
             {panel && can("generate") && (
               <Button size="sm" variant="outline" className="self-start"
-                onClick={() => panel.start(element, undefined, images.find((i) => i.is_primary))}>
+                onClick={make}>
                 <ImagePlus />Make an image of {element.name}
               </Button>
             )}
@@ -316,6 +357,7 @@ export const LibraryPage = () => {
   // Main parts start open and the others folded, until someone opens or folds one.
   const [toggled, setToggled] = useState<Record<number, boolean>>({});
   const [lastOpen, setLastOpen] = useState(0);
+  const [naming, setNaming] = useState<number | null>(null);
   const openJobs = (jobs ?? []).filter(isOpen).length;
   if (openJobs !== lastOpen) {
     // A job just finished: show its images.
@@ -336,6 +378,7 @@ export const LibraryPage = () => {
   const isShown = (e: Rec) => !!q || (toggled[e.id] ?? e.part === "main");
   const card = (e: Rec) => (
     <ElementCard key={e.id} element={e} images={of(images, e)} looks={of(looks, e)} jobs={of(jobs, e)} shown={isShown(e)} onChanged={refetch}
+      naming={naming} onAdded={setNaming}
       onToggle={q ? undefined : () => setToggled({ ...toggled, [e.id]: !isShown(e) })} />
   );
   const library = (
