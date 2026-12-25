@@ -202,16 +202,36 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.equal((await q(`SELECT status FROM plot.take WHERE clip_id = $1 AND version = 4`, [c2.id]))[0].status, 'failed');
 
   // Library images from text.
-  await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, use_existing, estimate)
-           VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', true, 0.039)`, [ws, marta]);
+  // Library images from the references someone picked, named in the prompt.
+  await q(`UPDATE plot.element_image SET name = 'Marta front' WHERE file_key = $1`, [imageKey]);
+  const [front] = await q(`SELECT id FROM plot.element_image WHERE file_key = $1`, [imageKey]);
+  await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, reference_ids, estimate)
+           VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', $3, 0.039)`, [ws, marta, [front.id]]);
   await w.runImageJobs();
-  assert.match(sent.at(-1)!.body.input_references[0].image_url.url, /^data:image\/png;base64,/);
-  assert.deepEqual(sent.at(-1)!.body.provider, { data_collection: 'deny' });
+  const imageReq = sent.at(-1)!.body;
+  assert.match(imageReq.input_references[0].image_url.url, /^data:image\/png;base64,/);
+  assert.equal(imageReq.prompt, 'Marta, three-quarter view\n\nReferences — image 1: Marta front.');
+  assert.deepEqual(imageReq.provider, { data_collection: 'deny' });
+  assert.deepEqual((await q(`SELECT inputs FROM plot.image_job WHERE element_id = $1`, [marta]))[0].inputs,
+    { images: [{ key: imageKey, label: 'Marta front' }] }, 'the job records what it sent');
   const imgs = await q(`SELECT model, cost, estimate, is_primary FROM api.element_image WHERE element_id = $1 ORDER BY id`, [marta]);
   assert.equal(imgs.length, 2);
   assert.deepEqual([imgs[1].model, Number(imgs[1].cost), Number(imgs[1].estimate), imgs[1].is_primary],
     ['google/gemini-nano-banana-3', 0.04, 0.039, false], 'the image keeps what it cost next to its estimate');
   assert.equal((await q(`SELECT generation_id FROM plot.image_job WHERE element_id = $1`, [marta]))[0].generation_id, 'gen-img-1');
+
+  // More references than the model takes: nothing is sent.
+  const before2 = sent.length;
+  const extra = await w.saveBytes(ws, Buffer.concat([PNG, Buffer.from('extra')]), 'image/png');
+  await q(`INSERT INTO plot.element_image (workspace_id, element_id, file_key) VALUES ($1, $2, $3)`, [ws, marta, extra]);
+  const ids = (await q(`SELECT id FROM plot.element_image WHERE element_id = $1 ORDER BY id`, [marta])).map((r) => r.id);
+  await q(`UPDATE plot.image_model SET data = jsonb_set(data, '{supported_parameters,input_references,max}', '1')
+            WHERE id = 'google/gemini-nano-banana-3'`);
+  const [tooMany] = await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt, reference_ids)
+                             VALUES ($1, $2, 'google/gemini-nano-banana-3', 'two refs', $3) RETURNING id`, [ws, marta, ids.slice(0, 2)]);
+  await w.runImageJobs();
+  assert.equal(sent.length, before2, 'nothing was sent');
+  assert.match((await q(`SELECT error FROM plot.image_job WHERE id = $1`, [tooMany.id]))[0].error, /at most 1 reference images/);
 
   // An answer without a cost: the worker looks it up in OpenRouter's record of the generation.
   const [late] = await q(`INSERT INTO plot.image_job (workspace_id, element_id, model, prompt)

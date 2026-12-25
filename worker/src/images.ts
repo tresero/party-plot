@@ -1,7 +1,9 @@
-// Library images generated from text: claim a pending plot.image_job, call OpenRouter, save each image to the bucket
-// and add it to the element. Like takes, a job is sent once; one cut off mid-request is marked failed.
-import { message, one, pool } from './db.ts';
-import { preferringNoTraining, generateImages, type ImageRequest } from './openrouter.ts';
+// Library images: claim a pending plot.image_job, send its prompt with the references someone picked (named in order,
+// as takes do), save each image to the bucket and add it to the element. Like takes, a job is sent once; one cut off
+// mid-request is marked failed.
+import { legend, type Inputs } from './compile.ts';
+import { many, message, one, pool } from './db.ts';
+import { generateImages, preferringNoTraining, type ImageModel, type ImageRequest } from './openrouter.ts';
 import { imageDataUrl, saveBytes } from './storage.ts';
 
 type Job = {
@@ -13,7 +15,7 @@ type Job = {
   prompt: string;
   aspect_ratio: string | null;
   n: number;
-  use_existing: boolean;
+  reference_ids: number[];
 };
 
 const claim = () =>
@@ -23,19 +25,34 @@ const claim = () =>
      RETURNING *`,
   );
 
-async function run(job: Job): Promise<void> {
-  const req: ImageRequest = { model: job.model, prompt: job.prompt, n: job.n };
-  if (job.aspect_ratio) req.aspect_ratio = job.aspect_ratio;
-  if (job.use_existing) {
-    const keys = (await pool.query<{ file_key: string }>(
-      `SELECT unnest(plot.reference_images($1, $2)) AS file_key LIMIT 4`, [job.element_id, job.look_id],
-    )).rows;
-    if (keys.length) {
-      req.input_references = await Promise.all(
-        keys.map(async (k) => ({ type: 'image_url' as const, image_url: { url: await imageDataUrl(job.workspace_id, k.file_key) } })),
-      );
-    }
+// The picked images, in order, checked against what the model takes. Nothing is sent if one is gone.
+async function references(job: Job): Promise<Inputs['images']> {
+  if (!job.reference_ids.length) return [];
+  const refs = await many<{ key: string; label: string }>(
+    `SELECT i.file_key AS key, i.name AS label
+       FROM unnest($1::bigint[]) WITH ORDINALITY r(id, n) JOIN plot.element_image i ON i.id = r.id AND i.workspace_id = $2
+      ORDER BY r.n`,
+    [job.reference_ids, job.workspace_id],
+  );
+  if (refs.length < job.reference_ids.length) throw new Error('A reference image was deleted before this was sent; nothing was sent');
+  const model = await one<{ data: ImageModel }>('SELECT data FROM plot.image_model WHERE id = $1', [job.model]);
+  const max = model?.data.supported_parameters?.input_references?.max ?? 0;
+  if (refs.length > max) {
+    throw new Error(`${job.model} takes ${max ? `at most ${max} reference images` : 'no reference images'}; nothing was sent`);
   }
+  return refs;
+}
+
+async function run(job: Job): Promise<void> {
+  const refs = await references(job);
+  const req: ImageRequest = { model: job.model, prompt: job.prompt + legend(refs), n: job.n };
+  if (job.aspect_ratio) req.aspect_ratio = job.aspect_ratio;
+  if (refs.length) {
+    req.input_references = await Promise.all(
+      refs.map(async (r) => ({ type: 'image_url' as const, image_url: { url: await imageDataUrl(job.workspace_id, r.key) } })),
+    );
+  }
+  await pool.query('UPDATE plot.image_job SET inputs = $2 WHERE id = $1', [job.id, { images: refs }]);
   const { images, cost, generationId } = await preferringNoTraining('plot.image_model', job.model,
     (provider) => generateImages(job.workspace_id, { ...req, provider }));
   if (!images.length) throw new Error('The model sent back no images');

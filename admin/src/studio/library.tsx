@@ -1,12 +1,12 @@
-// A series' library: its characters, locations and props, each with reference images (uploaded, or generated from
-// text) and, for characters, an optional voice sample. Images are grouped by look (Suit, Wet from the rain), or are
+// A series' library: its characters, locations and props, each with reference images (uploaded, or made in the image
+// panel beside it, image-panel.tsx) and, for characters, an optional voice sample. Images are grouped by look (Suit, Wet from the rain), or are
 // general; a clip says which look each character is in. Main parts show first and in full, the others fold away; the
 // search finds names, descriptions, looks and image names. What each person can change, generate or delete follows
 // their role (useMe).
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { ChevronDown, ChevronUp, Download, Search, Star } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, ImagePlus, RotateCcw, Search, Star } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -15,90 +15,16 @@ import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs, useConfirmSpend, usePaid } from "./common";
-import { ModelPicker } from "./model-picker";
-import { estimateImages, estimateText, imagePriceLabel, isFreeImage, money, type ImageModel } from "./models";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs } from "./common";
+import { DRAG_TYPE, ImagePanel, ImagePanelProvider, useImagePanel } from "./image-panel";
+import { money, type ImageModel } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const KINDS = [["character", "Characters"], ["location", "Locations"], ["prop", "Props"]] as const;
-// Added to the description to make a usable reference: plain, consistent, no lettering for the video model to copy.
-export const SUFFIX: Record<string, string> = {
-  character: "Character reference: full-body and close-up of the same person, plain neutral background, photorealistic, soft cinematic light. No text, captions or labels.",
-  location: "Establishing shot of the location, no people, photorealistic, cinematic light. No text or signage.",
-  prop: "Product-style reference of the object, plain background, photorealistic. No text or labels.",
-};
-const IMAGE_MODEL_KEY = "partyplot.imageModel";
-const DEFAULT_IMAGE_MODEL = "google/gemini-nano-banana-3";
 const all = { page: 1, perPage: 1000 };
 
 const isOpen = (j: Rec) => j.status === "pending" || j.status === "running";
-
-// The prompt a look starts from: the element, the look, and what makes a usable reference.
-const startingPrompt = (element: Rec, look: Rec | undefined) =>
-  [element.description, look && `${look.name}${look.description ? `: ${look.description}` : ""}`, SUFFIX[element.kind]]
-    .filter(Boolean).join("\n\n");
-
-const GenerateImages = ({ element, looks, aspect, models, hasImages, onQueued }: {
-  element: Rec; looks: Rec[]; aspect: string; models: ImageModel[]; hasImages: boolean; onQueued: () => void;
-}) => {
-  const paid = usePaid();
-  const notify = useNotify();
-  const [create] = useCreate();
-  const confirmSpend = useConfirmSpend();
-  const [lookId, setLookId] = useState<number | null>(null);
-  const look = looks.find((l) => l.id === lookId);
-  const [prompt, setPrompt] = useState(startingPrompt(element, undefined));
-  const [model, setModel] = useState(localStorage.getItem(IMAGE_MODEL_KEY) ?? DEFAULT_IMAGE_MODEL);
-  const [ratio, setRatio] = useState(element.kind === "location" ? aspect : "3:4");
-  const [n, setN] = useState(1);
-  const [useExisting, setUseExisting] = useState(false);
-  const pickLook = (id: number | null) => {
-    setLookId(id);
-    setPrompt(startingPrompt(element, looks.find((l) => l.id === id)));
-  };
-  const chosen = models.find((m) => m.id === model);
-  const cost = estimateImages(chosen, n, paid);
-  const choices = models.map((m) => ({ id: m.id, name: m.name, free: isFreeImage(m.data), trains: m.trains, price: imagePriceLabel(m, paid) }));
-  const go = () => {
-    const what = `${n} image${n > 1 ? "s" : ""} of ${element.name}${look ? ` (${look.name})` : ""}`;
-    if (!confirmSpend(`Generate ${what} on ${chosen?.name ?? model}? ${estimateText(cost)}.`)) return;
-    localStorage.setItem(IMAGE_MODEL_KEY, model);
-    create("image_job", { data: { element_id: element.id, look_id: lookId, model, prompt, aspect_ratio: ratio, n, use_existing: useExisting,
-      estimate: cost?.amount ?? null } },
-      { onSuccess: onQueued, onError: (e) => notify(errorText(e, "Could not queue it"), { type: "error" }) });
-  };
-  return (
-    <details>
-      <summary className="cursor-pointer text-sm text-muted-foreground">Generate images</summary>
-      <div className="mt-2 flex flex-col gap-2">
-        {looks.length > 0 && (
-          <NativeSelect value={lookId ?? ""} onChange={(e) => pickLook(e.target.value ? Number(e.target.value) : null)}
-            aria-label="Look" className="self-start">
-            <option value="">General</option>
-            {looks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </NativeSelect>
-        )}
-        <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={4} className="text-xs" />
-        <div className="flex flex-wrap items-center gap-2">
-          <ModelPicker choices={choices} value={model} onPick={setModel} placeholder="Pick a model" label="Image model" />
-          <NativeSelect value={ratio} onChange={(e) => setRatio(e.target.value)} aria-label="Shape">
-            {["3:4", "9:16", "1:1", "16:9"].map((a) => <option key={a}>{a}</option>)}
-          </NativeSelect>
-          <NativeSelect value={n} onChange={(e) => setN(Number(e.target.value))} aria-label="How many">
-            {[1, 2, 4].map((x) => <option key={x} value={x}>×{x}</option>)}
-          </NativeSelect>
-          <label className="flex items-center gap-1 text-xs text-muted-foreground"
-            title="Send the current images of this look (and the general ones) too, for new angles of the same face">
-            <input type="checkbox" checked={useExisting} disabled={!hasImages} onChange={(e) => setUseExisting(e.target.checked)} />
-            match existing
-          </label>
-          <Button size="sm" onClick={go} disabled={!prompt.trim()}>Generate{cost ? ` · ≈ ${money(cost.amount)}` : ""}</Button>
-        </div>
-      </div>
-    </details>
-  );
-};
 
 /** Saving one field of a record, and running an action, with the error shown if it fails. */
 const useActions = (onChanged: () => void) => {
@@ -132,12 +58,15 @@ const ImageTile = ({ image: i, looks, actions: { edit, save, run }, onChanged }:
   image: Rec; looks: Rec[]; actions: Actions; onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
+  const panel = useImagePanel();
+  const { can } = useMe();
   return (
-    <div className="flex w-20 flex-col items-center">
+    <div className="flex w-24 flex-col items-center" draggable={can("generate")}
+      onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ id: i.id, name: i.name, url: i.url }))}>
       <button type="button" disabled={!edit}
         title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : edit ? " · make primary" : ""}`}
         onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
-        className={cn("relative size-20 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
+        className={cn("relative size-24 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
         <img src={i.url} alt="" className="size-full object-cover" />
         {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
       </button>
@@ -156,6 +85,14 @@ const ImageTile = ({ image: i, looks, actions: { edit, save, run }, onChanged }:
       <div className="flex">
         <a href={i.download_url} title={`Download ${i.name}`} aria-label={`Download ${i.name}`}
           className={buttonVariants({ size: "xs", variant: "ghost" })}><Download /></a>
+        {panel && can("generate") && (
+          <Button size="xs" variant="ghost" onClick={() => panel.attach(i)} title={`Use ${i.name} as a reference`}
+            aria-label={`Use ${i.name} as a reference`}><ImagePlus /></Button>
+        )}
+        {panel && can("generate") && i.job_id && (
+          <Button size="xs" variant="ghost" onClick={() => panel.reuse(i.job_id)} title="Reuse what this was made from"
+            aria-label={`Reuse what ${i.name} was made from`}><RotateCcw /></Button>
+        )}
         <DeleteButton resource="element_image" record={i} what={i.name} onDeleted={onChanged} />
       </div>
     </div>
@@ -194,12 +131,12 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, actions, onChan
       <div className="flex flex-wrap gap-2">
         {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
-          <div key={j.id} className="flex size-20 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
+          <div key={j.id} className="flex size-24 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
             <span className="flex flex-col items-center">making {j.n}…<Cost estimate={j.estimate} done={false} /></span>
           </div>
         ))}
         {edit && (
-          <label className="flex size-20 cursor-pointer items-center justify-center rounded border border-dashed text-center text-xs text-muted-foreground hover:bg-muted">
+          <label className="flex size-24 cursor-pointer items-center justify-center rounded border border-dashed text-center text-xs text-muted-foreground hover:bg-muted">
             Upload…
             <input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={upload} disabled={busy} />
           </label>
@@ -228,10 +165,10 @@ const AddLook = ({ elementId, onAdded }: { elementId: number; onAdded: () => voi
   );
 };
 
-const ElementCard = ({ element, images, looks, jobs, aspect, imageModels, shown, onToggle, onChanged }: {
-  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; aspect: string; imageModels: ImageModel[]; shown: boolean;
-  onToggle?: () => void; onChanged: () => void;
+const ElementCard = ({ element, images, looks, jobs, shown, onToggle, onChanged }: {
+  element: Rec; images: Rec[]; looks: Rec[]; jobs: Rec[]; shown: boolean; onToggle?: () => void; onChanged: () => void;
 }) => {
+  const panel = useImagePanel();
   const dp = useDataProvider<StudioDataProvider>();
   const actions = useActions(onChanged);
   const { edit, busy, save, run } = actions;
@@ -280,9 +217,11 @@ const ElementCard = ({ element, images, looks, jobs, aspect, imageModels, shown,
             {edit && <AddLook elementId={element.id} onAdded={onChanged} />}
             {failed.map((j) => <p key={j.id} className="text-xs text-destructive">Last generation failed: {j.error}</p>)}
             {spent > 0 && <p className="text-xs text-muted-foreground">Images so far: {money(spent)}</p>}
-            {can("generate") && (
-              <GenerateImages element={element} looks={looks} aspect={aspect} models={imageModels} hasImages={images.length > 0}
-                onQueued={onChanged} />
+            {panel && can("generate") && (
+              <Button size="sm" variant="outline" className="self-start"
+                onClick={() => panel.start(element, undefined, images.find((i) => i.is_primary))}>
+                <ImagePlus />Make an image of {element.name}
+              </Button>
             )}
             {element.kind === "character" && (edit || element.voice_key) && (
               <details open={!!element.voice_key}>
@@ -368,14 +307,11 @@ export const LibraryPage = () => {
   // A search opens everything it finds.
   const isShown = (e: Rec) => !!q || (toggled[e.id] ?? e.part === "main");
   const card = (e: Rec) => (
-    <ElementCard key={e.id} element={e} aspect={series.aspect_ratio} imageModels={(imageModels ?? []) as ImageModel[]}
-      images={of(images, e)} looks={of(looks, e)} jobs={of(jobs, e)} shown={isShown(e)} onChanged={refetch}
+    <ElementCard key={e.id} element={e} images={of(images, e)} looks={of(looks, e)} jobs={of(jobs, e)} shown={isShown(e)} onChanged={refetch}
       onToggle={q ? undefined : () => setToggled({ ...toggled, [e.id]: !isShown(e) })} />
   );
-  return (
-    <div className="flex flex-col gap-4 py-4">
-      <h1 className="text-2xl font-semibold">{series.title}</h1>
-      <SeriesTabs seriesId={id} active="library" />
+  const library = (
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="relative max-w-md">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8"
@@ -390,12 +326,30 @@ export const LibraryPage = () => {
             <h2 className="text-lg font-semibold">{label}</h2>
             {/* Open cards, then the folded ones in a compact block of their own. */}
             {[here.filter(isShown), here.filter((e) => !isShown(e))].map((cards, i) => cards.length > 0 && (
-              <div key={i} className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">{cards.map(card)}</div>
+              <div key={i} className="grid items-start gap-3 lg:grid-cols-2">{cards.map(card)}</div>
             ))}
             {can("edit") && !q && <AddElement seriesId={id} kind={kind} onAdded={refetch} />}
           </section>
         );
       })}
     </div>
+  );
+  return (
+    <ImagePanelProvider aspect={series.aspect_ratio}>
+      <div className="flex flex-col gap-4 py-4">
+        <h1 className="text-2xl font-semibold">{series.title}</h1>
+        <SeriesTabs seriesId={id} active="library" />
+        {can("generate") ? (
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">
+            {library}
+            {/* Beside the library, in view while scrolling, so images can be dragged into it. */}
+            <aside className="xl:sticky xl:top-4">
+              <ImagePanel seriesId={id} elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
+                models={(imageModels ?? []) as ImageModel[]} onQueued={r3} />
+            </aside>
+          </div>
+        ) : library}
+      </div>
+    </ImagePanelProvider>
   );
 };

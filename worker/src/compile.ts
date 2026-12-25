@@ -54,7 +54,8 @@ function referenceImages(m: VideoModel, elements: ClipElement[]): Inputs['images
   return out;
 }
 
-function legend(images: Inputs['images'], voices: Inputs['voices']): string {
+/** The references, named in the order they are sent, appended to a prompt. Library images use it too. */
+export function legend(images: Inputs['images'], voices: Inputs['voices'] = []): string {
   const seen = new Map<string, number[]>();
   images.forEach((img, i) => seen.set(img.label, [...(seen.get(img.label) ?? []), i + 1]));
   const lines = [...seen].map(([label, ns]) => `${ns.length > 1 ? 'images' : 'image'} ${ns.join(', ')}: ${label}`);

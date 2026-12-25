@@ -50,7 +50,7 @@ export const FIELDS: Record<string, (d: Record<string, unknown>) => Record<strin
   look: trimAll(only("element_id", "name", "description")),
   element_image: trimAll(only("name", "look_id")),
   take: only("kept"),
-  image_job: only("element_id", "look_id", "model", "prompt", "aspect_ratio", "n", "use_existing", "estimate"),
+  image_job: only("element_id", "look_id", "model", "prompt", "aspect_ratio", "n", "reference_ids", "estimate"),
 };
 
 const byResource: Record<string, DataProvider> = Object.fromEntries(
