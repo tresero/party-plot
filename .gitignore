@@ -6,3 +6,5 @@ data/
 dev/jwt.key
 admin/dist/
 *.tsbuildinfo
+# The published admin on the server (admin/build.sh).
+/site/
