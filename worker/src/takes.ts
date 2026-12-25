@@ -109,7 +109,7 @@ export async function submitPending(): Promise<void> {
       await setTake(t.id, { prompt: compiled.prompt, params: compiled.params, inputs: compiled.inputs });
     } catch (err) {
       // Nothing was sent: no charge.
-      await setTake(t.id, { status: 'failed', error: message(err), finished_at: new Date() });
+      await setTake(t.id, { status: 'failed', error: message(err) });
       continue;
     }
     try {
@@ -124,7 +124,7 @@ export async function submitPending(): Promise<void> {
         await setTake(t.id, { status: 'pending' });
         return;
       }
-      await setTake(t.id, { status: 'failed', error: message(err), finished_at: new Date() });
+      await setTake(t.id, { status: 'failed', error: message(err) });
       console.error(`take ${t.id} not sent: ${message(err)}`);
     }
   }
@@ -148,7 +148,7 @@ async function finish(t: Take & { job_id: string }, url: string, cost: number | 
     } catch (err) {
       console.error(`take ${t.id}: no last frame (${message(err)})`);
     }
-    await setTake(t.id, { status: 'completed', cost, generation_id: generationId, video_key: videoKey, last_frame_key: frameKey, finished_at: new Date() });
+    await setTake(t.id, { status: 'completed', cost, generation_id: generationId, video_key: videoKey, last_frame_key: frameKey });
     console.log(`take ${t.id} done → ${videoKey} ($${cost ?? '?'})`);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -164,7 +164,7 @@ export async function pollInProgress(): Promise<void> {
       if (job.status === 'completed') {
         await finish(t, job.unsigned_urls![0], cost, generationId);
       } else if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'expired') {
-        await setTake(t.id, { status: 'failed', cost, generation_id: generationId, error: `${job.status}: ${JSON.stringify(job.error ?? '')}`, finished_at: new Date() });
+        await setTake(t.id, { status: 'failed', cost, generation_id: generationId, error: `${job.status}: ${JSON.stringify(job.error ?? '')}` });
       }
     } catch (err) {
       // Poll, download or upload trouble: it stays in_progress and is tried again; the job id is safe in the table.
@@ -175,7 +175,7 @@ export async function pollInProgress(): Promise<void> {
 
 export async function recoverInterrupted(): Promise<void> {
   const { rowCount } = await pool.query(
-    `UPDATE plot.take SET status = 'failed', finished_at = now(),
+    `UPDATE plot.take SET status = 'failed',
             error = 'The worker stopped while sending this take: check OpenRouter''s activity page before trying again'
       WHERE status = 'submitting'`,
   );

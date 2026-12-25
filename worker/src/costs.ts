@@ -13,7 +13,7 @@ export async function fillMissingCosts(): Promise<void> {
      UNION ALL
      SELECT 'image_job', id, workspace_id, generation_id FROM plot.image_job
       WHERE cost IS NULL AND generation_id IS NOT NULL AND status IN ('completed', 'failed')
-        AND updated_at > now() - interval '7 days'
+        AND finished_at > now() - interval '7 days'
      LIMIT 50`,
   );
   for (const m of missing) {
