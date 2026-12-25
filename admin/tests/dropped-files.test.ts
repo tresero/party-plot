@@ -1,6 +1,8 @@
-// Images dropped or pasted onto a gallery: files, or a picture dragged from another tab (src/lib/dropped-images.ts).
+// Files dropped or pasted onto an upload target: files, or one dragged from another tab (src/lib/dropped-files.ts).
 import { describe, expect, it } from "vitest";
-import { droppedImages, NOT_FETCHABLE } from "@/lib/dropped-images";
+import { droppedFiles, NOT_FETCHABLE } from "@/lib/dropped-files";
+
+const droppedImages = (data: DataTransfer, get?: typeof fetch) => droppedFiles(data, "image", get);
 
 const drop = (files: File[], data: Record<string, string> = {}) =>
   ({ files, types: [...(files.length ? ["Files"] : []), ...Object.keys(data)], getData: (t: string) => data[t] ?? "" }) as unknown as DataTransfer;
@@ -9,7 +11,7 @@ const site = (type: string, ok = true) =>
   (async () => (ok ? new Response("x", { headers: { "Content-Type": type } }) : new Response("no", { status: 403 }))) as typeof fetch;
 const refusing = (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch;
 
-describe("dropped images", () => {
+describe("dropped files", () => {
   it("takes the image files, leaving others out", async () => {
     const files = await droppedImages(drop([png(), new File(["x"], "notes.txt", { type: "text/plain" })]));
     expect(files.map((f) => f.name)).toEqual(["a.png"]);
@@ -31,6 +33,11 @@ describe("dropped images", () => {
   });
   it("refuses a link that isn't a picture", async () => {
     await expect(droppedImages(drop([], { "text/uri-list": "https://x.test/page" }), site("text/html"))).rejects.toThrow(/that was text\/html/);
+  });
+  it("takes audio where audio goes, and refuses an image there", async () => {
+    const mp3 = new File(["x"], "voice.mp3", { type: "audio/mpeg" });
+    expect((await droppedFiles(drop([mp3]), "audio")).map((f) => f.name)).toEqual(["voice.mp3"]);
+    await expect(droppedFiles(drop([png()]), "audio")).rejects.toThrow(/MP3, WAV, M4A and AAC/);
   });
   it("finds nothing in a drag with neither", async () => {
     expect(await droppedImages(drop([], { "text/plain": "hello" }))).toEqual([]);

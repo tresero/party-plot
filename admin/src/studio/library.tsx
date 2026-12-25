@@ -7,18 +7,17 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { ChevronDown, ChevronUp, Download, ImagePlus, RotateCcw, Search, Star, Upload } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, ImagePlus, RotateCcw, Search, Star } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
-import { carriesImage, droppedImages } from "@/lib/dropped-images";
-import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs } from "./common";
 import { DRAG_TYPE, ImagePanel, ImagePanelProvider, useImagePanel } from "./image-panel";
+import { Uploader } from "./uploader";
 import { money, type ImageModel } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -106,48 +105,33 @@ const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onCh
   );
 };
 
-const IMAGE_TYPES = "image/png,image/jpeg,image/webp";
-
-/** Adding images to one look of an element (look undefined: the general ones) by upload, drop or paste. A library
- *  image dragged here moves to this look (same element) or is added to this element too, with no upload; anything
- *  else is a file or a picture from another tab. added gets each new image's id, so its name can be typed. */
-const useGallery = (element: Rec, look: Rec | undefined, { edit, save, run }: Actions, added: (id: number) => void) => {
+/** The Uploader settings for one look's images (look undefined: the general ones): uploads are added there (added
+ *  gets each new image's id, so its name can be typed), and a library image dragged here moves to this look (same
+ *  element) or is added to this element too, with no upload. */
+const useImageTarget = (element: Rec, look: Rec | undefined, { edit, save, run }: Actions, added: (id: number) => void,
+  onChanged: () => void) => {
   const dp = useDataProvider<StudioDataProvider>();
-  const [over, setOver] = useState(false);
   const lookId = look?.id ?? null;
   const put = async (key: string) => {
     const [i] = await dp.addElementImage(element.id, key, lookId);
     if (i) added(i.id);
+    onChanged();
   };
-  const add = (files: () => Promise<File[]>) => run("The upload failed", async () => {
-    for (const f of await files()) await put(await uploadFile(dp, f));
-  });
-  const upload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = [...(e.target.files ?? [])];
-    e.target.value = "";
-    add(async () => files);
-  };
-  const drop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    const mine = e.dataTransfer.getData(DRAG_TYPE);
-    if (!mine) return add(() => droppedImages(e.dataTransfer));
-    const i = JSON.parse(mine);
-    if (i.element_id !== element.id) run("Could not add it", () => put(i.file_key));
-    else if ((i.look_id ?? null) !== lookId) save("element_image", i, "look_id", lookId);
-  };
-  const target = edit ? {
-    tabIndex: 0,
-    onDragOver: (e: React.DragEvent) => {
-      if (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); setOver(true); }
+  return {
+    target: `element ${element.id} look ${lookId ?? "general"}`, kind: "image" as const, multiple: true, enabled: edit,
+    onUploaded: put,
+    other: {
+      type: DRAG_TYPE,
+      drop: (data: DataTransfer) => {
+        const mine = data.getData(DRAG_TYPE);
+        if (!mine) return false;
+        const i = JSON.parse(mine);
+        if (i.element_id !== element.id) run("Could not add it", () => put(i.file_key));
+        else if ((i.look_id ?? null) !== lookId) save("element_image", i, "look_id", lookId);
+        return true;
+      },
     },
-    onDragLeave: () => setOver(false),
-    onDrop: drop,
-    onPaste: (e: React.ClipboardEvent) => {
-      if (e.clipboardData.files.length) { e.preventDefault(); add(() => droppedImages(e.clipboardData)); }
-    },
-  } : {};
-  return { over, upload, target };
+  };
 };
 
 /** The images of one look (or the general ones, look undefined), taking uploads, drops and pastes. */
@@ -155,8 +139,8 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, naming, onAdded
   element: Rec; look?: Rec; images: Rec[]; jobs: Rec[]; looks: Rec[]; titled: boolean;
   naming: number | null; onAdded: (id: number) => void; actions: Actions; onChanged: () => void;
 }) => {
-  const { edit, busy, save } = actions;
-  const { over, upload, target } = useGallery(element, look, actions, onAdded);
+  const { edit, save } = actions;
+  const gallery = useImageTarget(element, look, actions, onAdded, onChanged);
   return (
     <div className="flex flex-col gap-1">
       {titled && (
@@ -173,23 +157,16 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, naming, onAdded
           ) : <span className="flex-1 font-medium">General</span>}
         </div>
       )}
-      <div className={cn("flex flex-wrap gap-2 rounded-lg outline-none", edit && "focus-visible:ring-2 focus-visible:ring-ring",
-        over && "bg-primary/5 ring-2 ring-primary")}
-        aria-label={edit ? `${look?.name ?? "General"} images: drop or paste images here` : undefined} {...target}>
+      <Uploader {...gallery} picker="tile" label="Upload, drop or paste…" name={`${look?.name ?? "General"} images`}
+        className="flex flex-wrap gap-2">
         {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} naming={i.id === naming} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
           <div key={j.id} className="flex size-24 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
             <span className="flex flex-col items-center">making {j.n}…<Cost estimate={j.estimate} done={false} /></span>
           </div>
         ))}
-        {edit && (
-          <label className="flex size-24 cursor-pointer items-center justify-center rounded border border-dashed text-center text-xs text-muted-foreground hover:bg-muted">
-            Upload, drop or paste…
-            <input type="file" accept={IMAGE_TYPES} multiple hidden onChange={upload} disabled={busy} />
-          </label>
-        )}
         {!edit && !images.length && <span className="text-sm text-muted-foreground">No images yet.</span>}
-      </div>
+      </Uploader>
     </div>
   );
 };
@@ -221,59 +198,50 @@ const ElementCard = ({ element, images, looks, jobs, shown, onToggle, naming, on
   const panel = useImagePanel();
   const dp = useDataProvider<StudioDataProvider>();
   const actions = useActions(onChanged);
-  const { edit, busy, save, run } = actions;
+  const { edit, save, run } = actions;
   const { can } = useMe();
-  // Adding an image to a folded card opens it, to show it.
-  const added = (id: number) => {
-    onAdded(id);
-    if (!shown) onToggle?.();
-  };
-  const folded = useGallery(element, undefined, actions, added);
+  const general = useImageTarget(element, undefined, actions, onAdded, onChanged);
   const make = () => panel?.start(element, undefined, images.find((i) => i.is_primary));
-  const uploadVoice = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (f) run("The upload failed", async () => dp.setVoice(element.id, await uploadFile(dp, f)));
-  };
   const spent = images.reduce((s, i) => s + (i.cost ?? 0), 0);
   const failed = jobs.filter((j) => j.status === "failed").slice(0, 1);
   const groups = [undefined, ...looks];
+  // The top row; folded, it also has the Uploader's picker and a button to make an image.
+  const row = (pick: React.ReactNode) => (
+    <div className="flex items-center gap-2">
+      {!shown && (element.image_url ? <img src={element.image_url} alt="" className="size-8 rounded object-cover" />
+        : <span className="size-8 rounded bg-muted" />)}
+      <input defaultValue={element.name} onBlur={(e) => save("element", element, "name", e.target.value)} aria-label="Name"
+        readOnly={!edit} className="min-w-0 flex-1 bg-transparent font-semibold outline-none" />
+      {!shown && (
+        <span className="text-xs text-muted-foreground">
+          {looks.length > 0 && `${looks.length} look${looks.length > 1 ? "s" : ""} · `}{images.length} image{images.length === 1 ? "" : "s"}
+        </span>
+      )}
+      {pick}
+      {!shown && panel && can("generate") && (
+        <Button size="xs" variant="ghost" onClick={make} title={`Make an image of ${element.name}`}
+          aria-label={`Make an image of ${element.name}`}><ImagePlus /></Button>
+      )}
+      <NativeSelect value={element.part} onChange={(e) => save("element", element, "part", e.target.value)} disabled={!edit}
+        aria-label="Part" className="h-7 text-xs">
+        {PARTS.map(([p, label]) => <option key={p} value={p}>{label}</option>)}
+      </NativeSelect>
+      {onToggle && (
+        <Button size="xs" variant="ghost" onClick={onToggle} aria-label={shown ? "Fold" : "Open"}>
+          {shown ? <ChevronUp /> : <ChevronDown />}
+        </Button>
+      )}
+      <DeleteButton resource="element" record={element} what={`${element.name} and their images`} onDeleted={onChanged} />
+    </div>
+  );
   return (
-    <Card size={shown ? "default" : "sm"} {...(shown ? {} : folded.target)}
-      aria-label={!shown && edit ? `${element.name}: drop or paste images here` : undefined}
-      className={cn(!shown && "outline-none focus-visible:ring-2 focus-visible:ring-ring", !shown && folded.over && "bg-primary/5 ring-2 ring-primary")}>
+    <Card size={shown ? "default" : "sm"}>
       <CardContent className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          {!shown && (element.image_url ? <img src={element.image_url} alt="" className="size-8 rounded object-cover" />
-            : <span className="size-8 rounded bg-muted" />)}
-          <input defaultValue={element.name} onBlur={(e) => save("element", element, "name", e.target.value)} aria-label="Name"
-            readOnly={!edit} className="min-w-0 flex-1 bg-transparent font-semibold outline-none" />
-          {!shown && (
-            <span className="text-xs text-muted-foreground">
-              {looks.length > 0 && `${looks.length} look${looks.length > 1 ? "s" : ""} · `}{images.length} image{images.length === 1 ? "" : "s"}
-            </span>
-          )}
-          {!shown && edit && (
-            <label className={cn(buttonVariants({ size: "xs", variant: "ghost" }), "cursor-pointer")} title="Upload, drop or paste images">
-              <Upload /><span className="sr-only">Upload images of {element.name}</span>
-              <input type="file" accept={IMAGE_TYPES} multiple hidden onChange={folded.upload} disabled={busy} />
-            </label>
-          )}
-          {!shown && panel && can("generate") && (
-            <Button size="xs" variant="ghost" onClick={make} title={`Make an image of ${element.name}`}
-              aria-label={`Make an image of ${element.name}`}><ImagePlus /></Button>
-          )}
-          <NativeSelect value={element.part} onChange={(e) => save("element", element, "part", e.target.value)} disabled={!edit}
-            aria-label="Part" className="h-7 text-xs">
-            {PARTS.map(([p, label]) => <option key={p} value={p}>{label}</option>)}
-          </NativeSelect>
-          {onToggle && (
-            <Button size="xs" variant="ghost" onClick={onToggle} aria-label={shown ? "Fold" : "Open"}>
-              {shown ? <ChevronUp /> : <ChevronDown />}
-            </Button>
-          )}
-          <DeleteButton resource="element" record={element} what={`${element.name} and their images`} onDeleted={onChanged} />
-        </div>
+        {shown ? row(null) : (
+          // Folded, the row takes images for the general ones, and opens to show them uploading.
+          <Uploader {...general} onStart={onToggle} picker="icon" label={`Upload images of ${element.name}`} name={element.name}
+            className="-m-1 p-1">{row}</Uploader>
+        )}
         {shown && (
           <>
             <Textarea defaultValue={element.description} onBlur={(e) => save("element", element, "description", e.target.value)}
@@ -296,20 +264,21 @@ const ElementCard = ({ element, images, looks, jobs, shown, onToggle, naming, on
             {element.kind === "character" && (edit || element.voice_key) && (
               <details open={!!element.voice_key}>
                 <summary className="cursor-pointer text-sm text-muted-foreground">Voice sample (optional)</summary>
-                <div className="mt-2 flex flex-col gap-1">
-                  {element.voice_url && <audio src={element.voice_url} controls className="w-full" />}
-                  {edit && (
-                    <label className="text-sm">
-                      <span className="cursor-pointer text-muted-foreground underline">{element.voice_key ? "Replace…" : "Upload…"}</span>
-                      <input type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac" hidden onChange={uploadVoice} disabled={busy} />
-                    </label>
+                <Uploader target={`voice ${element.id}`} kind="audio" enabled={edit} onUploaded={(key) => dp.setVoice(element.id, key)}
+                  onDone={onChanged} picker="link" label={element.voice_key ? "Replace…" : "Upload…"} name={`${element.name}'s voice sample`}
+                  className="mt-2 flex flex-col items-start gap-1">
+                  {(pick) => (
+                    <>
+                      {element.voice_url && <audio src={element.voice_url} controls className="w-full" />}
+                      {pick}
+                      {edit && element.voice_key && (
+                        <button type="button" className="text-xs text-muted-foreground underline"
+                          onClick={() => run("Could not save", () => dp.setVoice(element.id, null))}>Remove</button>
+                      )}
+                      <p className="text-xs text-muted-foreground">Sent to models that take audio (HappyWan, Muse Video 2).</p>
+                    </>
                   )}
-                  {edit && element.voice_key && (
-                    <button type="button" className="self-start text-xs text-muted-foreground underline"
-                      onClick={() => run("Could not save", () => dp.setVoice(element.id, null))}>Remove</button>
-                  )}
-                  <p className="text-xs text-muted-foreground">Sent to models that take audio (HappyWan, Muse Video 2).</p>
-                </div>
+                </Uploader>
               </details>
             )}
           </>

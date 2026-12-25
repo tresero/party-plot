@@ -11,11 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
-import { carriesImage, droppedImages } from "@/lib/dropped-images";
-import { uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { errorText, NativeSelect, usePaid } from "./common";
 import { ModelPicker } from "./model-picker";
+import { Uploader } from "./uploader";
 import { estimateImages, imagePriceLabel, isFreeImage, money, type ImageModel } from "./models";
 
 type Rec = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -109,11 +108,9 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
 }) => {
   const { d, set, attach } = useImagePanel()!;
   const dp = useDataProvider<StudioDataProvider>();
-  const [saving, setSaving] = useState(false);
   const [create, { isPending }] = useCreate();
   const notify = useNotify();
   const paid = usePaid();
-  const [over, setOver] = useState(false);
   const element = elements.find((e) => e.id === d.elementId);
   const itsLooks = looks.filter((l) => l.element_id === d.elementId);
   const chosen = models.find((m) => m.id === d.model);
@@ -122,31 +119,18 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
   const cost = estimateImages(chosen, d.n, paid);
   const choices = models.map((m) => ({ id: m.id, name: m.name, free: isFreeImage(m.data), trains: m.trains, price: imagePriceLabel(m, paid) }));
   const move = (i: number) => set({ refs: d.refs.map((r, j) => (j === i - 1 ? d.refs[i] : j === i ? d.refs[i - 1] : r)) });
-  // Images from outside the library are saved to it (to "Save to"), then attached.
-  const save = async (files: () => Promise<File[]>) => {
-    if (!element) {
-      notify("Pick who or what in “Save to” first: the images are kept in their library, then used here", { type: "warning" });
-      return;
-    }
-    setSaving(true);
-    try {
-      for (const f of await files()) {
-        const [image] = await dp.addElementImage(element.id, await uploadFile(dp, f), d.lookId);
-        if (image) attach(image);
-      }
-      onChanged();
-    } catch (err) {
-      notify(errorText(err, "The upload failed"), { type: "error" });
-    } finally {
-      setSaving(false);
-    }
+  // Images from outside the library are saved to it ("Save to"), then attached: references are library images.
+  const save = async (key: string) => {
+    const [image] = await dp.addElementImage(element!.id, key, d.lookId);
+    if (image) attach(image);
   };
-  const drop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    const data = e.dataTransfer.getData(DRAG_TYPE);
-    if (data) attach(JSON.parse(data));
-    else save(() => droppedImages(e.dataTransfer));
+  const library = {
+    type: DRAG_TYPE,
+    drop: (data: DataTransfer) => {
+      const mine = data.getData(DRAG_TYPE);
+      if (mine) attach(JSON.parse(mine));
+      return !!mine;
+    },
   };
   const go = () => {
     if (!element) return;
@@ -177,12 +161,9 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
             </NativeSelect>
           )}
         </div>
-        <div tabIndex={0} aria-label="References: drop or paste images here"
-          onDragOver={(e) => { if (carriesImage(e.dataTransfer) || e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); setOver(true); } }}
-          onDragLeave={() => setOver(false)} onDrop={drop}
-          onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); save(() => droppedImages(e.clipboardData)); } }}
-          className={cn("flex min-h-24 flex-wrap gap-2 rounded-lg border border-dashed p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            over && "border-primary bg-primary/5")}>
+        <Uploader target="image panel" kind="image" multiple onUploaded={save} onDone={onChanged} other={library}
+          refuse={element ? undefined : "Pick who or what in “Save to” first: the images are kept in their library, then used here"}
+          label="References" className="flex min-h-24 flex-wrap gap-2 border border-dashed p-2">
           {d.refs.map((r, i) => (
             <div key={r.id} className={cn("flex w-20 flex-col items-center", i >= max && "opacity-40")}>
               <div className="relative size-20 overflow-hidden rounded border">
@@ -198,14 +179,13 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
               <span className="w-full truncate text-center text-xs" title={r.name}>{r.name}</span>
             </div>
           ))}
-          {saving && <span className="m-auto text-xs text-muted-foreground">Saving…</span>}
-          {!d.refs.length && !saving && (
+          {!d.refs.length && (
             <p className="m-auto text-center text-xs text-muted-foreground">
               Drag or paste images here: from the library, your computer or another tab (new ones are saved to
               {element ? ` ${element.name}` : " “Save to”"}). None: from the prompt alone.
             </p>
           )}
-        </div>
+        </Uploader>
         {tooMany && (
           <p className="text-xs text-destructive">
             {chosen?.name ?? d.model} takes {max ? `at most ${max} reference images` : "no reference images"}: remove some or pick another model.
