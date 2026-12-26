@@ -79,8 +79,8 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
 `series → episodes → clips → takes`, plus `elements → element_images`, `clip_elements` and
 `image_jobs`, all kept per workspace by row security. See `db/migrations/`. `take` is also the queue (`FOR UPDATE SKIP LOCKED`). A take records exactly
 what was sent (prompt, params, inputs), its estimate, and what came back (job id, generation id, cost, file). Takes
-and image jobs keep when they were queued and when they finished (`finished_at`, stamped by the database), for how
-long a render took (issue #5).
+and image jobs keep when they were queued and when they finished (`finished_at`, stamped by the database); the api
+views give how long that was (`render_seconds`), shown as "took 2m 14s" on each take and library image (issue #5).
 
 Persistence exists because generation is async and takes minutes: losing a `job_id` to a
 restart means paying for a clip you can't retrieve. A take interrupted mid-submit is marked

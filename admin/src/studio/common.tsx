@@ -2,10 +2,11 @@
 import { Link } from "react-router-dom";
 import { useDelete, useGetList, useNotify, type Identifier } from "ra-core";
 import { Trash2 } from "lucide-react";
+import { Breadcrumb } from "@/components/admin/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { price, type Paid } from "./models";
+import { price, took, type Paid } from "./models";
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -17,6 +18,21 @@ const partRank = (part: string) => PARTS.findIndex(([p]) => p === part);
 /** Main parts first, then by name. */
 export const byPart = (a: { part: string; name: string }, b: { part: string; name: string }) =>
   partRank(a.part) - partRank(b.part) || a.name.localeCompare(b.name);
+
+/** The trail in the header bar, Home › Series › the series › page, where each crumb but the last links back. Without
+ *  page, the series is the last crumb. */
+export const SeriesCrumbs = ({ series, page }: { series: { id: Identifier; title: string }; page?: string }) => {
+  const link = (to: string, label: string) => (
+    <Breadcrumb.Item key={to}><Link to={to} className="hover:text-foreground">{label}</Link></Breadcrumb.Item>
+  );
+  const here = (label: string) => <Breadcrumb.PageItem key="here">{label}</Breadcrumb.PageItem>;
+  return (
+    <Breadcrumb>
+      {[link("/", "Home"), link("/series", "Series"),
+        ...(page ? [link(`/series/${series.id}`, series.title), here(page)] : [here(series.title)])]}
+    </Breadcrumb>
+  );
+};
 
 export const SeriesTabs = ({ seriesId, active }: { seriesId: number; active: "episodes" | "library" }) => (
   <nav className="flex gap-4 border-b text-sm">
@@ -60,6 +76,12 @@ export const DeleteButton = ({ resource, record, what, allowed, onDeleted }: {
 /** What this workspace has really paid per model (api.model_cost), for estimates the price list can't give. */
 export const usePaid = (): Paid[] =>
   (useGetList("model_cost", { pagination: { page: 1, perPage: 1000 }, sort: { field: "id", order: "ASC" } }).data ?? []) as Paid[];
+
+/** How long a render took, from Generate to its end (render_seconds); nothing until it has ended. */
+export const Took = ({ seconds, className }: { seconds?: number | null; className?: string }) =>
+  seconds == null ? null : (
+    <span className={cn("text-muted-foreground", className)} title="How long it took, from Generate to done">took {took(seconds)}</span>
+  );
 
 /** What something cost (what OpenRouter charged), with its estimate beside it; while it is being made, the estimate. */
 export const Cost = ({ cost, estimate, done, className }: {

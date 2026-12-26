@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesTabs } from "./common";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesCrumbs, SeriesTabs, Took } from "./common";
 import { DRAG_TYPE, ImagePanel, ImagePanelProvider, useImagePanel } from "./image-panel";
 import { Uploader } from "./uploader";
 import { money, type ImageModel } from "./models";
@@ -88,6 +88,7 @@ const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onCh
         </select>
       )}
       {i.model && <Cost cost={i.cost} estimate={i.estimate} done className="text-center text-[10px] leading-tight" />}
+      <Took seconds={i.render_seconds} className="text-center text-[10px] leading-tight" />
       <div className="flex">
         <a href={i.download_url} title={`Download ${i.name}`} aria-label={`Download ${i.name}`}
           className={buttonVariants({ size: "xs", variant: "ghost" })}><Download /></a>
@@ -379,6 +380,7 @@ export const LibraryPage = () => {
     <ImagePanelProvider aspect={series.aspect_ratio}>
       <div className="flex flex-col gap-4 py-4">
         <h1 className="text-2xl font-semibold">{series.title}</h1>
+        <SeriesCrumbs series={series} page="Library" />
         <SeriesTabs seriesId={id} active="library" />
         {can("generate") ? (
           <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_26rem]">

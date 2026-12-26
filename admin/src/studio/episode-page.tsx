@@ -2,7 +2,7 @@
 // to three models at a time, to watch side by side and keep or reject. Nothing is generated without a click on a
 // button that shows the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
 import { Download, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, usePaid } from "./common";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, SeriesCrumbs, Took, usePaid } from "./common";
 import { ModelPicker } from "./model-picker";
 import {
   defaultResolution, estimateTake, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
@@ -103,6 +103,7 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
         <span>{[p.duration && `${p.duration}s`, p.resolution].filter(Boolean).join(" · ")}{take.inputs?.first_frame ? " · continues" : ""}</span>
         <span>{take.inputs?.images?.length ?? 0} refs</span>
       </div>
+      <Took seconds={take.render_seconds} />
       <div className="flex gap-1">
         {take.status === "completed" && (
           <>
@@ -276,7 +277,7 @@ export const EpisodePage = () => {
   return (
     <div className="flex flex-col gap-4 py-4">
       <div className="flex flex-wrap items-baseline gap-3">
-        {series && <Link to={`/series/${series.id}`} className="text-sm text-muted-foreground hover:underline">{series.title}</Link>}
+        {series && <SeriesCrumbs series={series} page={`E${pad(episode.number)} ${episode.title}`} />}
         <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
       </div>

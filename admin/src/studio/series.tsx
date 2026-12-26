@@ -12,7 +12,7 @@ import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { money } from "./models";
 import { parseScript } from "./script";
-import { DeleteButton, pad, SeriesTabs } from "./common";
+import { DeleteButton, pad, SeriesCrumbs, SeriesTabs } from "./common";
 
 export const ASPECTS = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3", "21:9"].map((a) => ({ id: a, name: a }));
 
@@ -167,6 +167,7 @@ export const SeriesPage = () => {
           what={`the series ${series.title}, with every episode, clip, take and library entry in it, and their files in the bucket`}
           onDeleted={() => navigate("/series")} />
       </div>
+      <SeriesCrumbs series={series} />
       <SeriesTabs seriesId={id} active="episodes" />
       <Card>
         <CardContent>

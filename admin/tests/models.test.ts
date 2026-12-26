@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   defaultResolution, estimate, estimateImages, estimateTake, imagePriceLabel, isFreeImage, isFreeVideo, listedImagePrice,
-  pricePerSecond, snapDuration, sortModels, type ImageModel, type Paid, type VideoModelData,
+  pricePerSecond, snapDuration, sortModels, took, type ImageModel, type Paid, type VideoModelData,
 } from "@/studio/models";
 
 // Paths are from admin/, where the tests run.
@@ -89,5 +89,11 @@ describe("takes priced by tokens", () => {
     expect(estimateTake(s, undefined, 10, [])).toBeNull();
     expect(estimateTake({ id: "alibaba/happywan", name: "h", data: model("alibaba/happywan") }, "720p", 25, paid))
       .toEqual({ amount: 2.5, from: "list" });
+  });
+});
+
+describe("render times", () => {
+  it("shows the two largest units", () => {
+    expect([0, 22, 60, 134, 3599, 3780].map(took)).toEqual(["0s", "22s", "1m 0s", "2m 14s", "59m 59s", "1h 3m"]);
   });
 });

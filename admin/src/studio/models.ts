@@ -78,6 +78,11 @@ export const estimate = (m: VideoModelData | undefined, resolution: string | und
 export const money = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `$${v.toFixed(2)}`);
 /** A unit price, which can be a fraction of a cent: $0.10, $0.007. */
 export const price = (v: number) => (v >= 0.1 ? `$${v.toFixed(2)}` : `$${Number(v.toPrecision(2))}`);
+/** How long a render took, in the two largest units: 22s, 2m 14s, 1h 3m. */
+export const took = (seconds: number) => {
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
+};
 
 /** Free: every price OpenRouter lists for it is zero. */
 export const isFreeVideo = (m: VideoModelData | undefined) => {
