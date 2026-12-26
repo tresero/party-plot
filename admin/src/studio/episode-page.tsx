@@ -12,6 +12,7 @@ import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, SeriesCrumbs, Took, usePaid } from "./common";
+import { NewEpisodeButton } from "./import-script";
 import { ModelPicker } from "./model-picker";
 import {
   defaultResolution, estimateTake, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
@@ -280,6 +281,7 @@ export const EpisodePage = () => {
         {series && <SeriesCrumbs series={series} page={`E${pad(episode.number)} ${episode.title}`} />}
         <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
+        {can("edit") && <span className="ml-auto"><NewEpisodeButton seriesId={episode.series_id} /></span>}
       </div>
       {can("generate") && (
         <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">

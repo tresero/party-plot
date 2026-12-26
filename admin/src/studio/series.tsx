@@ -1,17 +1,12 @@
 // Series: the list, a new one, and a series' own page with its episodes, script import and cost per kept take.
 // Changing, importing and deleting follow the person's role (useMe).
-import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { required, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
+import { required, useGetList, useGetOne, useUpdate } from "ra-core";
 import { Create, DataTable, List, NumberField, SelectInput, SimpleForm, TextInput } from "@/components/admin";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { money } from "./models";
-import { parseScript } from "./script";
+import { ImportScript } from "./import-script";
 import { DeleteButton, pad, SeriesCrumbs, SeriesTabs } from "./common";
 
 export const ASPECTS = ["9:16", "16:9", "1:1", "4:5", "3:4", "4:3", "21:9"].map((a) => ({ id: a, name: a }));
@@ -42,71 +37,6 @@ export const SeriesCreate = () => (
     </SimpleForm>
   </Create>
 );
-
-const ImportScript = ({ seriesId }: { seriesId: number }) => {
-  const dp = useDataProvider<StudioDataProvider>();
-  const notify = useNotify();
-  const navigate = useNavigate();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const parsed = useMemo(() => {
-    if (!text.trim()) return null;
-    try {
-      return { ok: parseScript(text) } as const;
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) } as const;
-    }
-  }, [text]);
-
-  const load = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) setText(await file.text());
-  };
-
-  const save = async () => {
-    if (!parsed || !("ok" in parsed) || !parsed.ok) return;
-    setBusy(true);
-    try {
-      const { number, title, script, cast, clips } = parsed.ok;
-      const episode = { number, title, script, cast, clips };
-      const id = await dp.importScript(seriesId, episode);
-      notify(`Episode ${episode.number} imported`);
-      navigate(`/episode/${id}`);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "The import failed", { type: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const ep = parsed && "ok" in parsed ? parsed.ok : null;
-  const locations = ep ? new Set(ep.clips.flatMap((c) => (c.location ? [c.location.name.toLowerCase()] : []))).size : 0;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Import an episode's script</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <p className="text-sm text-muted-foreground">
-          Paste reading copy in the vertical-microdrama-script format, or open the file. Importing a revised draft
-          updates the clips and keeps their takes; the cast and locations go into the library.
-        </p>
-        <Input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={load} />
-        <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} placeholder="SERIES — EPISODE 1: TITLE …" />
-        {parsed && "error" in parsed && <p className="text-sm text-destructive">{parsed.error}</p>}
-        {ep && (
-          <p className="text-sm">
-            Episode {ep.number}: <strong>{ep.title}</strong> · {ep.clips.length} clip{ep.clips.length === 1 ? "" : "s"} ·{" "}
-            {ep.cast.length} character{ep.cast.length === 1 ? "" : "s"} · {locations} location{locations === 1 ? "" : "s"}
-          </p>
-        )}
-        <div>
-          <Button type="button" disabled={!ep || busy} onClick={save}>Import</Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
-};
 
 const Stats = ({ seriesId }: { seriesId: number }) => {
   const { data } = useGetList("model_stats", { filter: { series_id: seriesId }, sort: { field: "spent", order: "DESC" } });
@@ -194,7 +124,16 @@ export const SeriesPage = () => {
           )}
         </CardContent>
       </Card>
-      {edit && <ImportScript seriesId={id} />}
+      {edit && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Import an episode's script</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ImportScript seriesId={id} />
+          </CardContent>
+        </Card>
+      )}
       <Stats seriesId={id} />
     </div>
   );
