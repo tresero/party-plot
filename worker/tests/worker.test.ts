@@ -156,7 +156,7 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   assert.equal(req.model, 'alibaba/happywan');
   assert.equal(req.duration, 25);
   assert.equal(req.generate_audio, true);
-  assert.match(req.input_references[0].image_url.url, /^data:image\/png;base64,/);
+  assert.match(req.input_references[0].image_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/images\/.*X-Amz-Signature=/);
   assert.match(req.input_references[1].audio_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/audio\/.*X-Amz-Signature=/);
   assert.match(req.prompt, /References — image 1: Marta \(character\); audio 1: Marta's voice\.$/);
   assert.deepEqual(req.provider, { data_collection: 'deny' }, 'hosts that train are refused');
@@ -183,7 +183,7 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
   await w.submitPending();
   const [happy, muse] = sent.slice(-2).map((s) => s.body);
   assert.equal(happy.frame_images[0].frame_type, 'first_frame');
-  assert.match(happy.frame_images[0].image_url.url, /^data:image\/png;base64,/);
+  assert.match(happy.frame_images[0].image_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/images\/.*X-Amz-Signature=/);
   assert.equal(muse.model, 'meta/muse-video-2');
   assert.equal('generate_audio' in muse, false);
 
@@ -209,7 +209,7 @@ test('the worker takes queued work to OpenRouter and keeps the results in the bu
            VALUES ($1, $2, 'google/gemini-nano-banana-3', 'Marta, three-quarter view', $3, 0.039)`, [ws, marta, [front.id]]);
   await w.runImageJobs();
   const imageReq = sent.at(-1)!.body;
-  assert.match(imageReq.input_references[0].image_url.url, /^data:image\/png;base64,/);
+  assert.match(imageReq.input_references[0].image_url.url, /^http:\/\/localhost:9010\/partyplot\/worker-test\/images\/.*X-Amz-Signature=/);
   assert.equal(imageReq.prompt, 'Marta, three-quarter view\n\nReferences — image 1: Marta front.');
   assert.deepEqual(imageReq.provider, { data_collection: 'deny' });
   assert.deepEqual((await q(`SELECT inputs FROM plot.image_job WHERE element_id = $1`, [marta]))[0].inputs,

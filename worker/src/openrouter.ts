@@ -130,16 +130,16 @@ export async function preferringNoTraining<T>(
   }
 }
 
-export type Ref =
-  | { type: 'image_url'; image_url: { url: string } }
-  | { type: 'audio_url'; audio_url: { url: string } };
+export type ImageRef = { type: 'image_url'; image_url: { url: string } };
+export type AudioRef = { type: 'audio_url'; audio_url: { url: string } };
+export type Ref = ImageRef | AudioRef;
 
 export type VideoRequest = Record<string, unknown> & {
   model: string;
   prompt: string;
   provider?: Provider;
   input_references?: Ref[];
-  frame_images?: { type: 'image_url'; image_url: { url: string }; frame_type: 'first_frame' | 'last_frame' }[];
+  frame_images?: (ImageRef & { frame_type: 'first_frame' | 'last_frame' })[];
 };
 
 export async function submitVideo(ws: number, req: VideoRequest): Promise<Job> {

@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { compileTake, type ClipElement, type Inputs } from './compile.ts';
 import { many, message, one, pool } from './db.ts';
 import { preferringNoTraining, download, OpenRouterError, pollVideo, submitVideo, type VideoModel, type VideoRequest } from './openrouter.ts';
-import { imageDataUrl, saveFile, signUrl } from './storage.ts';
+import { audioRef, imageRef, saveFile } from './storage.ts';
 
 const run = promisify(execFile);
 
@@ -80,23 +80,15 @@ async function compile(t: Take) {
   return compileTake(model.data, clip, clip.aspect_ratio, t.resolution, elements, firstFrame);
 }
 
-// Images go as data URLs (they work with every model and need no public link); voices go as signed links, which
-// OpenRouter fetches, so they need a bucket on the internet.
 async function toRequest(t: Take, c: { prompt: string; params: Record<string, unknown>; inputs: Inputs }): Promise<VideoRequest> {
   const refs: NonNullable<VideoRequest['input_references']> = [
-    ...(await Promise.all(
-      c.inputs.images.map(async (i) => ({ type: 'image_url' as const, image_url: { url: await imageDataUrl(t.workspace_id, i.key) } })),
-    )),
-    ...(await Promise.all(
-      c.inputs.voices.map(async (v) => ({ type: 'audio_url' as const, audio_url: { url: await signUrl(t.workspace_id, 'GET', v.key) } })),
-    )),
+    ...(await Promise.all(c.inputs.images.map((i) => imageRef(t.workspace_id, i.key)))),
+    ...(await Promise.all(c.inputs.voices.map((v) => audioRef(t.workspace_id, v.key)))),
   ];
   const req: VideoRequest = { model: t.model, prompt: c.prompt, ...c.params };
   if (refs.length) req.input_references = refs;
   if (c.inputs.first_frame) {
-    req.frame_images = [
-      { type: 'image_url', image_url: { url: await imageDataUrl(t.workspace_id, c.inputs.first_frame) }, frame_type: 'first_frame' },
-    ];
+    req.frame_images = [{ ...(await imageRef(t.workspace_id, c.inputs.first_frame)), frame_type: 'first_frame' }];
   }
   return req;
 }

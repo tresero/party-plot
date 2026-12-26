@@ -4,7 +4,7 @@
 import { legend, type Inputs } from './compile.ts';
 import { many, message, one, pool } from './db.ts';
 import { generateImages, preferringNoTraining, type ImageModel, type ImageRequest } from './openrouter.ts';
-import { imageDataUrl, saveBytes } from './storage.ts';
+import { imageRef, saveBytes } from './storage.ts';
 
 type Job = {
   id: number;
@@ -48,9 +48,7 @@ async function run(job: Job): Promise<void> {
   const req: ImageRequest = { model: job.model, prompt: job.prompt + legend(refs), n: job.n };
   if (job.aspect_ratio) req.aspect_ratio = job.aspect_ratio;
   if (refs.length) {
-    req.input_references = await Promise.all(
-      refs.map(async (r) => ({ type: 'image_url' as const, image_url: { url: await imageDataUrl(job.workspace_id, r.key) } })),
-    );
+    req.input_references = await Promise.all(refs.map((r) => imageRef(job.workspace_id, r.key)));
   }
   await pool.query('UPDATE plot.image_job SET inputs = $2 WHERE id = $1', [job.id, { images: refs }]);
   const { images, cost, generationId } = await preferringNoTraining('plot.image_model', job.model,

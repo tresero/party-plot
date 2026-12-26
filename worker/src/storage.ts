@@ -6,6 +6,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { message, one, pool } from './db.ts';
+import type { AudioRef, ImageRef } from './openrouter.ts';
 
 type Method = 'GET' | 'PUT' | 'DELETE';
 
@@ -17,6 +18,16 @@ export async function signUrl(ws: number, method: Method, key: string, downloadN
   const url = await signed(ws, method, key, downloadName);
   if (!url) throw new Error(`Workspace ${ws} has no storage set up`);
   return url;
+}
+
+// A file from the bucket for OpenRouter, as a signed link it fetches: never the bytes themselves, since OpenRouter
+// refuses a request over 32 MB, which a few photos pass. So the bucket has to be on the internet.
+export async function imageRef(ws: number, key: string): Promise<ImageRef> {
+  return { type: 'image_url', image_url: { url: await signUrl(ws, 'GET', key) } };
+}
+
+export async function audioRef(ws: number, key: string): Promise<AudioRef> {
+  return { type: 'audio_url', audio_url: { url: await signUrl(ws, 'GET', key) } };
 }
 
 async function keyFor(ws: number, sha256: string, contentType: string): Promise<string> {
@@ -46,16 +57,6 @@ export async function saveFile(ws: number, path: string, contentType: string): P
   const { size } = await stat(path);
   await put(ws, key, Readable.toWeb(createReadStream(path)) as unknown as BodyInit, size, contentType);
   return key;
-}
-
-const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
-
-// An image from the bucket as a data URL: works for every model and needs no public link.
-export async function imageDataUrl(ws: number, key: string): Promise<string> {
-  const res = await fetch(await signUrl(ws, 'GET', key));
-  if (!res.ok) throw new Error(`Reading ${key} from the bucket failed: ${res.status}`);
-  const type = TYPES[key.split('.').pop() ?? ''] ?? 'image/png';
-  return `data:${type};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`;
 }
 
 // Removes the files that are due and that nothing refers to. The rows stay locked until each is done, so an upload of

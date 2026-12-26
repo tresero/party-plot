@@ -99,8 +99,9 @@ POST /api/v1/images                 text/image → image, synchronous; X-Generat
 GET  /api/v1/generation?id=…        what a generation cost, when its answer didn't say
 ```
 
-- Reference images can be base64 data URLs. **Audio and video references must be `https://`
-  URLs**: voice samples are sent as presigned links to the workspace's bucket.
+- Every reference (image, audio, first frame) is sent as a presigned link to the workspace's
+  bucket. Audio and video must be `https://` URLs; images could be base64 data URLs, but
+  OpenRouter refuses a request body over 32 MB (413), which a handful of photos passes.
 - If both `frame_images` and `input_references` are sent, some models treat it as
   image-to-video and may ignore the references. Watch this with "start from previous clip".
 
