@@ -50,7 +50,7 @@ the work of 2–4 old ones. Plus OpenRouter's 5.5% credit-purchase fee. No cap, 
   element's library first, since references are library images), write the prompt, pick model, shape, count and where the results
   go (element and look). References go in order and are named in the prompt ("References — image 1: Jo front");
   the job records what it sent, and "Reuse" on a generated image loads it again.
-- **Clips** — editable title and prompt, element chips to attach/detach (and the look each one is
+- **Clips** — from the script, or added by hand on the episode page ("+ Clip 3"); editable title and prompt, element chips to attach/detach (and the look each one is
   in: that look's images and the general ones go to the model), generate with 1–3 models at once. Optional: start from the previous clip's last frame (ffmpeg) for clean cuts.
 - **Takes** — v1, v2, … per clip; keep/reject; "Again" re-runs the same request as a new version.
 - **Per-model requests** (`worker/src/compile.ts`): target length snapped to what each model allows;

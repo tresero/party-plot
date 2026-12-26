@@ -4,6 +4,8 @@ A self-hosted studio for vertical microdramas. Import an episode's script, keep 
 props, generate every clip with up to three video models at once through OpenRouter, keep the best take, and see what
 each model costs per kept take.
 
+What the words mean (series, episode, clip, take, look…) and how to do common things: [FAQ.md](FAQ.md).
+
 Not a service: run your own copy. Each workspace brings its own S3-compatible bucket and the server's owner pays
 OpenRouter.
 

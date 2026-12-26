@@ -3,8 +3,8 @@
 // button that shows the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { Download, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
+import { Download, Plus, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -134,8 +134,9 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   );
 });
 
-const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChanged }: {
-  clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; paid: Paid[]; picks: Pick[]; onChanged: () => void;
+const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, added, onChanged }: {
+  clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; paid: Paid[]; picks: Pick[]; added?: boolean;
+  onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
   const notify = useNotify();
@@ -178,6 +179,7 @@ const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChan
         <div className="flex items-center gap-3">
           <span className="font-mono text-sm text-muted-foreground">C{pad(clip.number)}</span>
           <input defaultValue={clip.title} onBlur={(e) => save("title", e.target.value)} aria-label="Clip title" readOnly={!edit}
+            autoFocus={added} placeholder="Clip title"
             className="min-w-0 flex-1 bg-transparent text-lg font-semibold outline-none" />
           <label className="flex items-center gap-1 text-sm text-muted-foreground">
             target
@@ -248,7 +250,7 @@ const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, onChan
 
 export const EpisodePage = () => {
   const id = Number(useParams().id);
-  const { data: episode } = useGetOne("episode", { id });
+  const { data: episode, refetch: refetchEpisode } = useGetOne("episode", { id });
   const seriesId = episode?.series_id;
   const { data: series } = useGetOne("series", { id: seriesId }, { enabled: !!seriesId });
   const all = { page: 1, perPage: 1000 };
@@ -273,6 +275,21 @@ export const EpisodePage = () => {
     refetchClips();
     refetchTakes();
   };
+  // A clip by hand, after the last: its target length is the last one's, and its title is ready to type.
+  const [create, { isPending: adding }] = useCreate();
+  const notify = useNotify();
+  const [added, setAdded] = useState<number | null>(null);
+  const last = clips?.at(-1);
+  const nextClip = (last?.number ?? 0) + 1;
+  const addClip = () =>
+    create("clip", { data: { episode_id: id, number: nextClip, duration: last?.duration ?? 25 } }, {
+      onSuccess: (c) => {
+        setAdded(c.id);
+        refetchClips();
+        refetchEpisode();
+      },
+      onError: (e) => notify(errorText(e, "Could not add the clip"), { type: "error" }),
+    });
   if (!episode) return null;
   const known = picks.filter((p) => models.some((m) => m.id === p.model));
   return (
@@ -281,7 +298,12 @@ export const EpisodePage = () => {
         {series && <SeriesCrumbs series={series} page={`E${pad(episode.number)} ${episode.title}`} />}
         <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
-        {can("edit") && <span className="ml-auto"><NewEpisodeButton seriesId={episode.series_id} /></span>}
+        {can("edit") && (
+          <span className="ml-auto flex gap-2">
+            <Button size="sm" variant="outline" onClick={addClip} disabled={adding}><Plus />Clip {nextClip}</Button>
+            <NewEpisodeButton seriesId={episode.series_id} />
+          </span>
+        )}
       </div>
       {can("generate") && (
         <div className="sticky top-0 z-10 rounded-lg border bg-background/95 p-2 backdrop-blur">
@@ -291,7 +313,7 @@ export const EpisodePage = () => {
       {(clips ?? []).map((c) => (
         <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)}
           elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
-          models={models} paid={paid} picks={known} onChanged={onChanged} />
+          models={models} paid={paid} picks={known} added={c.id === added} onChanged={onChanged} />
       ))}
     </div>
   );
