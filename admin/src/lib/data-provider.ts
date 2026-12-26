@@ -101,7 +101,8 @@ export type StudioDataProvider = DataProvider & {
   addElementImage: (elementId: number, fileKey: string, lookId: number | null) => Promise<{ id: number }[]>;
   importScript: (seriesId: number, episode: ParsedEpisode) => Promise<number>;
   /** After the episode's last clip; returns its id. */
-  addClip: (episodeId: number, clip: Omit<ParsedEpisode["clips"][number], "number">) => Promise<number>;
+  addClip: (episodeId: number, clip: Omit<ParsedEpisode["clips"][number], "number"> & { cast: ParsedEpisode["cast"] }) =>
+    Promise<number>;
   uploadUrl: (sha256: string, contentType: string) => Promise<{ key: string; url: string }>;
   setStorage: (s: Storage) => Promise<void>;
   /** An empty key removes it. */

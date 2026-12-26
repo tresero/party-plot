@@ -287,8 +287,8 @@ export const EpisodePage = () => {
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
         {can("edit") && (
           <span className="ml-auto flex gap-2">
-            <AddClipButton episodeId={id} next={(last?.number ?? 0) + 1} lastDuration={last?.duration ?? null}
-              characters={(elements ?? []).filter((e) => e.kind === "character").map((e) => e.name)}
+            <AddClipButton seriesId={episode.series_id} episodeId={id} next={(last?.number ?? 0) + 1}
+              lastDuration={last?.duration ?? null}
               locations={(elements ?? []).filter((e) => e.kind === "location").map((e) => e.name)}
               onAdded={(clipId) => {
                 setAdded(clipId);

@@ -44,6 +44,12 @@ On the episode page, **Add another clip** (top right): paste the clip's script, 
 shows the title, length, who's in it and where, then adds it after the last clip. A location new to the library is
 added to it.
 
+**What are the yellow warnings when I add a clip or import a script?**
+- **Not in the library:** someone in the clip (in its cast list, or speaking a line) isn't a library character. Add
+  them to the library with the clip, or add the clip without them. Names must match exactly: "Jo" isn't "Jo Ward".
+- **No location:** the clip has no place line (`INT.`/`EXT.`). Add one to the script, or pick the place on the clip
+  afterwards.
+
 **How do I make a new episode?**
 Import its script: on the series page, or from any episode with **New episode** (top right). It goes to the new
 episode when it's done.

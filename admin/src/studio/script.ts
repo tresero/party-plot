@@ -37,9 +37,39 @@ function parseLocation(slugline: string): ParsedCast | null {
   return { name: titleCase(description.split(DASH)[0].trim()), description: slugline.trim() };
 }
 
-// A character is "in" a clip if their name (or first name) appears in it.
-const mentioned = (names: string[], body: string) =>
-  names.filter((n) => [n, n.split(' ')[0]].some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(body)));
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Who speaks a line: a name in capitals, a direction in brackets, then the line: MARTA (bright) {Count it.} or
+// OSKAR (low): "Not again."
+const SPEAKER = /(\p{Lu}[\p{Lu}'’.-]*(?: \p{Lu}[\p{Lu}'’.-]*)*)\s*\([^)]*\)\s*(?:\{|:\s*["“])/gu;
+
+/** Who is in a clip: each of names written in full (in any case), then anyone else who speaks a line. */
+function whoIsIn(names: string[], body: string): string[] {
+  const found = names.filter((n) => new RegExp(`(^|[^\\p{L}])${escape(n)}(?![\\p{L}])`, 'iu').test(body));
+  const seen = new Set(found.map((n) => n.toLowerCase()));
+  for (const m of body.matchAll(SPEAKER)) {
+    const name = titleCase(m[1]);
+    if (!seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      found.push(name);
+    }
+  }
+  return found;
+}
+
+/** The names among who is in a clip (or several) that the library and cast don't have, to flag before saving. */
+export const notKnown = (characters: string[], known: string[]): string[] => {
+  const k = new Set(known.map((n) => n.toLowerCase()));
+  return [...new Set(characters)].filter((n) => !k.has(n.toLowerCase()));
+};
+
+// The CAST section, if there is one: from its heading to the first clip.
+function castOf(lines: string[]): ParsedCast[] {
+  const start = lines.findIndex((l) => /^\s*CAST\b/i.test(l));
+  if (start < 0) return [];
+  const end = lines.findIndex((l, i) => i > start && CLIP_LINE.test(l));
+  return parseCast(lines.slice(start + 1, end < 0 ? lines.length : end));
+}
 
 // One clip's block: its "CLIP n — TITLE — 0:00–0:25 (about 25 s)" line, if any, then its slugline, action and dialogue.
 function readClip(block: string[], names: string[], fallback: number): ParsedClip {
@@ -57,23 +87,27 @@ function readClip(block: string[], names: string[], fallback: number): ParsedCli
     duration: about ? Number(about[1]) : range ? seconds(range[2]) - seconds(range[1]) : null,
     prompt: slugline === inline && inline ? `${inline}\n\n${body}` : body, // the place goes to the model too
     location: slugline ? parseLocation(slugline) : null,
-    characters: mentioned(names, body),
+    characters: whoIsIn(names, body),
   };
 }
 
-/** One more clip's block, for "Add another clip": with or without its "CLIP n — …" line. Its number is next if it has
- *  none (api.add_clip numbers it anyway). Characters are matched to the library's names. */
-export function parseClip(text: string, characterNames: string[], next: number): ParsedClip {
+/** One more clip's block, for "Add another clip": with or without its "CLIP n — …" line, and the CAST section if it was
+ *  pasted too (for new characters' descriptions). Its number is next if it has none (api.add_clip numbers it anyway).
+ *  Characters are the library's and the cast's names written in full, and whoever speaks. */
+export function parseClip(text: string, libraryNames: string[], next: number): ParsedClip & { cast: ParsedCast[] } {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const cast = castOf(lines);
   const start = lines.findIndex((l) => CLIP_LINE.test(l));
   const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && CLIP_LINE.test(l));
   const block = start < 0 ? lines : lines.slice(start, end < 0 ? lines.length : end);
-  const clip = readClip(block, characterNames, next);
+  const clip = readClip(block, [...libraryNames, ...cast.map((c) => c.name)], next);
   if (!clip.prompt) throw new Error("Paste the clip's script: its place line, action and dialogue");
-  return clip;
+  return { ...clip, cast };
 }
 
-export function parseScript(text: string): ParsedEpisode & { seriesTitle: string | null } {
+/** A whole episode. Characters in each clip are the cast's and the library's names written in full, and whoever
+ *  speaks. */
+export function parseScript(text: string, libraryNames: string[] = []): ParsedEpisode & { seriesTitle: string | null } {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const header = lines.find((l) => /EPISODE\s+\d+/i.test(l)) ?? '';
   const ep = /^(.*?)\s*[—–-]*\s*EPISODE\s+(\d+)\s*[:—–-]?\s*(.*)$/i.exec(header.trim());
@@ -82,11 +116,9 @@ export function parseScript(text: string): ParsedEpisode & { seriesTitle: string
   const clipStarts = lines.flatMap((l, i) => (CLIP_LINE.test(l) ? [i] : []));
   if (!clipStarts.length) throw new Error('No "CLIP 1 — …" blocks found');
 
-  const castStart = lines.findIndex((l) => /^\s*CAST\b/i.test(l));
-  const cast = castStart >= 0 ? parseCast(lines.slice(castStart + 1, clipStarts.find((s) => s > castStart))) : [];
-  const castNames = cast.map((c) => c.name);
-
-  const clips = clipStarts.map((start, i) => readClip(lines.slice(start, clipStarts[i + 1] ?? lines.length), castNames, i + 1));
+  const cast = castOf(lines);
+  const names = [...cast.map((c) => c.name), ...libraryNames];
+  const clips = clipStarts.map((start, i) => readClip(lines.slice(start, clipStarts[i + 1] ?? lines.length), names, i + 1));
 
   return {
     seriesTitle: ep[1].trim() ? titleCase(ep[1].trim()) : null,

@@ -1,7 +1,7 @@
 // The script parser, on a real script in the vertical-microdrama-script format.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseClip, parseScript, titleCase } from "@/studio/script";
+import { notKnown, parseClip, parseScript, titleCase } from "@/studio/script";
 
 const ep3 = readFileSync("tests/fixtures/ep3.txt", "utf8");
 
@@ -19,7 +19,9 @@ describe("parseScript", () => {
   it("splits the clips with titles, lengths, locations and who is in them", () => {
     expect(ep.clips.map((c) => [c.number, c.title, c.duration])).toEqual([[1, "The Cash Slap", 25], [2, "Brady Calls It", 30]]);
     expect(ep.clips[0].location?.name).toBe("Velvet Lounge");
-    expect(ep.clips[0].characters).toEqual(["Marta", "Brady Cole"]);
+    // Full names only; "BRADY" speaks but isn't "Brady Cole", so he is someone to flag.
+    expect(ep.clips[0].characters).toEqual(["Marta", "Brady"]);
+    expect(notKnown(ep.clips.flatMap((c) => c.characters), ep.cast.map((c) => c.name))).toEqual(["Brady"]);
     expect(ep.clips[0].prompt).toMatch(/^INT\. VELVET LOUNGE/);
   });
   it("refuses text that is not a script", () => {
@@ -50,14 +52,33 @@ Oskar and Lena.`);
   });
 });
 
+describe("who is in a clip", () => {
+  it("is names written in full, never part of one", () => {
+    const c = parseClip("INT. BAR — NIGHT\nThe pictures show the bar. Mark Ward pours.", ["The Stranger", "Mark Ward", "Mark"], 1);
+    expect(c.characters).toEqual(["Mark Ward", "Mark"]);
+  });
+  it("takes new characters' descriptions from a pasted cast list", () => {
+    const c = parseClip(`CAST
+LENA, 12: small, freckled.
+CLIP 4 — ONE — (about 20 s)
+INT. BOATHOUSE — EVENING
+LENA (quick): "Up."`, [], 4);
+    expect([c.characters, c.cast]).toEqual([["Lena"], [{ name: "Lena", description: "LENA, 12: small, freckled." }]]);
+  });
+});
+
 describe("parseClip", () => {
   const names = ["Marta", "Brady Cole"];
   it("reads one clip's block, CLIP line and all", () => {
     const c = parseClip(`CLIP 7 — BRADY CALLS IT — 0:55–1:20
 INT. VELVET LOUNGE — BAR — NIGHT
 Brady thumbs his phone. Marta watches.
-BRADY (low) {Danny's going to want a word.}`, names, 3);
-    expect([c.title, c.duration, c.location?.name, c.characters]).toEqual(["Brady Calls It", 25, "Velvet Lounge", ["Marta", "Brady Cole"]]);
+BRADY COLE (low) {Danny's going to want a word.}
+MARTA: "Who's Danny?"
+PIM (from the door): "Me."`, names, 3);
+    expect([c.title, c.duration, c.location?.name, c.characters])
+      .toEqual(["Brady Calls It", 25, "Velvet Lounge", ["Marta", "Brady Cole", "Pim"]]);
+    expect(notKnown(c.characters, names)).toEqual(["Pim"]);
   });
   it("takes a block without its CLIP line", () => {
     const c = parseClip("EXT. ROOFTOP — NIGHT\nMarta alone.", names, 3);
