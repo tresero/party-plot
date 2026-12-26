@@ -3,8 +3,8 @@
 // button that shows the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
 import { useParams } from "react-router-dom";
-import { useCreate, useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
-import { Download, Plus, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
+import { Download, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,7 +12,7 @@ import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, SeriesCrumbs, Took, usePaid } from "./common";
-import { NewEpisodeButton } from "./import-script";
+import { AddClipButton, NewEpisodeButton } from "./import-script";
 import { ModelPicker } from "./model-picker";
 import {
   defaultResolution, estimateTake, isFreeVideo, money, snapDuration, sortModels, videoPriceLabel, type Paid, type VideoModel,
@@ -260,7 +260,7 @@ export const EpisodePage = () => {
     // Follow takes only while something is being made.
     { refetchInterval: (q) => ((q.state.data as { data?: Rec[] } | undefined)?.data?.some((t) => ACTIVE.has(t.status)) ? 10_000 : false) },
   );
-  const { data: elements } = useGetList("element", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
+  const { data: elements, refetch: refetchElements } = useGetList("element", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
   const { data: looks } = useGetList("look", { filter: { series_id: seriesId }, sort: { field: "name", order: "ASC" }, pagination: all }, { enabled: !!seriesId });
   const { data: rawModels } = useGetList("video_model", { pagination: all, sort: { field: "name", order: "ASC" } });
   const models = sortModels((rawModels ?? []) as VideoModel[]);
@@ -275,21 +275,8 @@ export const EpisodePage = () => {
     refetchClips();
     refetchTakes();
   };
-  // A clip by hand, after the last: its target length is the last one's, and its title is ready to type.
-  const [create, { isPending: adding }] = useCreate();
-  const notify = useNotify();
   const [added, setAdded] = useState<number | null>(null);
   const last = clips?.at(-1);
-  const nextClip = (last?.number ?? 0) + 1;
-  const addClip = () =>
-    create("clip", { data: { episode_id: id, number: nextClip, duration: last?.duration ?? 25 } }, {
-      onSuccess: (c) => {
-        setAdded(c.id);
-        refetchClips();
-        refetchEpisode();
-      },
-      onError: (e) => notify(errorText(e, "Could not add the clip"), { type: "error" }),
-    });
   if (!episode) return null;
   const known = picks.filter((p) => models.some((m) => m.id === p.model));
   return (
@@ -300,7 +287,15 @@ export const EpisodePage = () => {
         <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
         {can("edit") && (
           <span className="ml-auto flex gap-2">
-            <Button size="sm" variant="outline" onClick={addClip} disabled={adding}><Plus />Clip {nextClip}</Button>
+            <AddClipButton episodeId={id} next={(last?.number ?? 0) + 1} lastDuration={last?.duration ?? null}
+              characters={(elements ?? []).filter((e) => e.kind === "character").map((e) => e.name)}
+              locations={(elements ?? []).filter((e) => e.kind === "location").map((e) => e.name)}
+              onAdded={(clipId) => {
+                setAdded(clipId);
+                onChanged();
+                refetchEpisode();
+                refetchElements(); // a new location joins the library
+              }} />
             <NewEpisodeButton seriesId={episode.series_id} />
           </span>
         )}

@@ -40,8 +40,9 @@ On the episode page, pick one to three models in the bar at the top, then **Gene
 take, **Again** makes another take with that take's model and settings.
 
 **How do I add a clip?**
-On the episode page, **+ Clip 3** (top right, with the next number) adds a clip at the end, ready for its title and
-prompt. Importing the script again with a clip of that number updates it in place.
+On the episode page, **Add another clip** (top right): paste the clip's script, with or without its `CLIP` line. It
+shows the title, length, who's in it and where, then adds it after the last clip. A location new to the library is
+added to it.
 
 **How do I make a new episode?**
 Import its script: on the series page, or from any episode with **New episode** (top right). It goes to the new

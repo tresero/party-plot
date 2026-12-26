@@ -1,7 +1,7 @@
 // The script parser, on a real script in the vertical-microdrama-script format.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseScript, titleCase } from "@/studio/script";
+import { parseClip, parseScript, titleCase } from "@/studio/script";
 
 const ep3 = readFileSync("tests/fixtures/ep3.txt", "utf8");
 
@@ -31,5 +31,26 @@ describe("titleCase", () => {
   it("fixes all-caps and leaves mixed case alone", () => {
     expect(titleCase("THE CASH SLAP")).toBe("The Cash Slap");
     expect(titleCase("McKay's Bar")).toBe("McKay's Bar");
+  });
+});
+
+describe("parseClip", () => {
+  const names = ["Marta", "Brady Cole"];
+  it("reads one clip's block, CLIP line and all", () => {
+    const c = parseClip(`CLIP 7 — BRADY CALLS IT — 0:55–1:20
+INT. VELVET LOUNGE — BAR — NIGHT
+Brady thumbs his phone. Marta watches.
+BRADY (low) {Danny's going to want a word.}`, names, 3);
+    expect([c.title, c.duration, c.location?.name, c.characters]).toEqual(["Brady Calls It", 25, "Velvet Lounge", ["Marta", "Brady Cole"]]);
+  });
+  it("takes a block without its CLIP line", () => {
+    const c = parseClip("EXT. ROOFTOP — NIGHT\nMarta alone.", names, 3);
+    expect([c.title, c.duration, c.location?.name, c.characters]).toEqual(["Clip 3", null, "Rooftop", ["Marta"]]);
+  });
+  it("only the first clip when several are pasted", () => {
+    expect(parseClip("CLIP 1 — ONE\nMarta.\nCLIP 2 — TWO\nBrady.", names, 3).prompt).toBe("Marta.");
+  });
+  it("refuses an empty clip", () => {
+    expect(() => parseClip("CLIP 4 — NOTHING", names, 4)).toThrow(/Paste the clip/);
   });
 });

@@ -100,6 +100,8 @@ export type StudioDataProvider = DataProvider & {
   /** Returns the image added (api.element_image), in a list of one. */
   addElementImage: (elementId: number, fileKey: string, lookId: number | null) => Promise<{ id: number }[]>;
   importScript: (seriesId: number, episode: ParsedEpisode) => Promise<number>;
+  /** After the episode's last clip; returns its id. */
+  addClip: (episodeId: number, clip: Omit<ParsedEpisode["clips"][number], "number">) => Promise<number>;
   uploadUrl: (sha256: string, contentType: string) => Promise<{ key: string; url: string }>;
   setStorage: (s: Storage) => Promise<void>;
   /** An empty key removes it. */
@@ -128,6 +130,7 @@ export const dataProvider: StudioDataProvider = {
   addElementImage: (elementId, fileKey, lookId) =>
     rpc("add_element_image", { element_id: elementId, file_key: fileKey, look_id: lookId }),
   importScript: (seriesId, episode) => rpc("import_script", { series_id: seriesId, episode }),
+  addClip: (episodeId, clip) => rpc("add_clip", { episode_id: episodeId, clip }),
   uploadUrl: (sha256, contentType) => rpc("upload_url", { sha256, content_type: contentType }),
   setStorage: (s) =>
     rpc("set_storage", {
