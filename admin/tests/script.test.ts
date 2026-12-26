@@ -53,9 +53,19 @@ Oskar and Lena.`);
 });
 
 describe("who is in a clip", () => {
-  it("is names written in full, never part of one", () => {
-    const c = parseClip("INT. BAR — NIGHT\nThe pictures show the bar. Mark Ward pours.", ["The Stranger", "Mark Ward", "Mark"], 1);
-    expect(c.characters).toEqual(["Mark Ward", "Mark"]);
+  it("is names written in full in capitals, never part of one, never a mention", () => {
+    const c = parseClip("INT. BAR — NIGHT\nThe pictures show the bar. MARK WARD pours. Mum would hate it, Jo says.",
+      ["The Stranger", "Mark", "Mark Ward", "Mum", "Jo"], 1);
+    expect(c.characters).toEqual(["Mark Ward"]);
+  });
+  it("counts each person once when the library and the pasted cast both have them", () => {
+    const c = parseClip(`CAST
+• OSKAR, 17: tall.
+CLIP 4 — ONE — (about 20 s)
+INT. BOATHOUSE — NIGHT
+The pictures are all OSKAR. Oskar waits.
+OSKAR (a whisper): "Now?"`, ["Oskar", "oskar"], 4);
+    expect(c.characters).toEqual(["Oskar"]);
   });
   it("takes new characters' descriptions from a pasted cast list", () => {
     const c = parseClip(`CAST
@@ -77,11 +87,11 @@ BRADY COLE (low) {Danny's going to want a word.}
 MARTA: "Who's Danny?"
 PIM (from the door): "Me."`, names, 3);
     expect([c.title, c.duration, c.location?.name, c.characters])
-      .toEqual(["Brady Calls It", 25, "Velvet Lounge", ["Marta", "Brady Cole", "Pim"]]);
+      .toEqual(["Brady Calls It", 25, "Velvet Lounge", ["Brady Cole", "Marta", "Pim"]]); // in the order they appear
     expect(notKnown(c.characters, names)).toEqual(["Pim"]);
   });
   it("takes a block without its CLIP line", () => {
-    const c = parseClip("EXT. ROOFTOP — NIGHT\nMarta alone.", names, 3);
+    const c = parseClip("EXT. ROOFTOP — NIGHT\nMARTA stands alone.", names, 3);
     expect([c.title, c.duration, c.location?.name, c.characters]).toEqual(["Clip 3", null, "Rooftop", ["Marta"]]);
   });
   it("only the first clip when several are pasted", () => {

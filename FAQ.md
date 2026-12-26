@@ -45,8 +45,10 @@ shows the title, length, who's in it and where, then adds it after the last clip
 added to it.
 
 **What are the yellow warnings when I add a clip or import a script?**
-- **Not in the library:** someone in the clip (in its cast list, or speaking a line) isn't a library character. Add
-  them to the library with the clip, or add the clip without them. Names must match exactly: "Jo" isn't "Jo Ward".
+- **Not in the library:** someone in the clip isn't a library character. Add them to the library with the clip, or
+  add the clip without them. Someone is in a clip when their name is written in capitals, the way the script
+  introduces them (`JO (12, small…)`) or has them speak (`JO (quick): "Up."`); a name only mentioned ("Mum would
+  hate it") doesn't count. Names must match exactly: "Jo" isn't "Jo Ward".
 - **No location:** the clip has no place line (`INT.`/`EXT.`). Add one to the script, or pick the place on the clip
   afterwards.
 

@@ -43,18 +43,26 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // OSKAR (low): "Not again."
 const SPEAKER = /(\p{Lu}[\p{Lu}'’.-]*(?: \p{Lu}[\p{Lu}'’.-]*)*)\s*\([^)]*\)\s*(?:\{|:\s*["“])/gu;
 
-/** Who is in a clip: each of names written in full (in any case), then anyone else who speaks a line. */
+/** Who is in a clip, each once: names written in full in capitals, as the format writes whoever is there (introduced,
+ *  "OSKAR (17, …)"-style, or speaking), then anyone else who speaks a line. A name only mentioned ("Mum brought
+ *  it", "Jo is silent") doesn't count. */
 function whoIsIn(names: string[], body: string): string[] {
-  const found = names.filter((n) => new RegExp(`(^|[^\\p{L}])${escape(n)}(?![\\p{L}])`, 'iu').test(body));
-  const seen = new Set(found.map((n) => n.toLowerCase()));
-  for (const m of body.matchAll(SPEAKER)) {
-    const name = titleCase(m[1]);
-    if (!seen.has(name.toLowerCase())) {
-      seen.add(name.toLowerCase());
-      found.push(name);
-    }
+  const at = new Map<string, { name: string; pos: number }>(); // by lower-case name: where they first appear
+  const add = (name: string, pos: number) => {
+    const k = name.toLowerCase();
+    if (!at.has(k) || at.get(k)!.pos > pos) at.set(k, { name: at.get(k)?.name ?? name, pos });
+  };
+  // Longest first, and a name found is blanked out (same length), so "MARK WARD" isn't also "Mark".
+  let rest = body;
+  for (const n of [...names].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp(`(^|[^\\p{L}])${escape(n.toUpperCase())}(?![\\p{L}])`, 'gu');
+    rest = rest.replace(re, (m, before: string, pos: number) => {
+      add(n, pos + before.length);
+      return before + ' '.repeat(m.length - before.length);
+    });
   }
-  return found;
+  for (const m of body.matchAll(SPEAKER)) add(titleCase(m[1]), m.index);
+  return [...at.values()].sort((x, y) => x.pos - y.pos).map((x) => x.name);
 }
 
 /** The names among who is in a clip (or several) that the library and cast don't have, to flag before saving. */
