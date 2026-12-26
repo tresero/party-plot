@@ -34,6 +34,22 @@ describe("titleCase", () => {
   });
 });
 
+describe("cast lines", () => {
+  it("are read with or without a dash, when the name is in capitals", () => {
+    const ep = parseScript(`HARBOR LIGHTS — EPISODE 1: LOW TIDE
+
+CAST & NEW CHARACTERS (FOR REFERENCE IMAGES)
+
+OSKAR, 17: the oldest. Tall, thin.
+- LENA, 12: small, freckled.
+Pim is asleep (a note, not a cast line).
+CLIP 1 — ONE — (about 20 s)
+INT. BOATHOUSE — EVENING
+Oskar and Lena.`);
+    expect(ep.cast.map((c) => c.name)).toEqual(["Oskar", "Lena"]);
+  });
+});
+
 describe("parseClip", () => {
   const names = ["Marta", "Brady Cole"];
   it("reads one clip's block, CLIP line and all", () => {
@@ -49,6 +65,15 @@ BRADY (low) {Danny's going to want a word.}`, names, 3);
   });
   it("only the first clip when several are pasted", () => {
     expect(parseClip("CLIP 1 — ONE\nMarta.\nCLIP 2 — TWO\nBrady.", names, 3).prompt).toBe("Marta.");
+  });
+  it("reads a place at the end of the CLIP line", () => {
+    const c = parseClip(`CLIP 2 — COLD SOUP AGAIN — 0:00–0:30 (about 30 s) INT. BOATHOUSE KITCHEN — EVENING
+
+The pictures of the tall boy are all OSKAR. The small girl is LENA. The little one is PIM.
+Nobody else is here.`, ["Oskar", "Lena", "Pim"], 2);
+    expect([c.title, c.duration, c.location?.name, c.characters])
+      .toEqual(["Cold Soup Again", 30, "Boathouse Kitchen", ["Oskar", "Lena", "Pim"]]);
+    expect(c.prompt.startsWith("INT. BOATHOUSE KITCHEN — EVENING\n\nThe pictures")).toBe(true);
   });
   it("refuses an empty clip", () => {
     expect(() => parseClip("CLIP 4 — NOTHING", names, 4)).toThrow(/Paste the clip/);

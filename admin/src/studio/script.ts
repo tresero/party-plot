@@ -15,9 +15,12 @@ export const titleCase = (s: string): string =>
 
 const seconds = (t: string): number => t.split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
 
+// A cast line: "- MARTA, 29: …", or without the dash when the name is in capitals ("OSKAR, 17: …").
+const CAST_LINE = /^\s*(?:[-•*]\s+|(?=\p{Lu}[\p{Lu} .'’-]*[,:(]))/u;
+
 function parseCast(lines: string[]): ParsedCast[] {
   return lines
-    .filter((l) => /^\s*[-•*]\s+/.test(l))
+    .filter((l) => CAST_LINE.test(l))
     .map((l) => l.replace(/^\s*[-•*]\s+/, '').trim())
     .filter((l) => !/off-?screen|text-only|screen-text|no reference image/i.test(l))
     .map((l) => {
@@ -45,12 +48,14 @@ function readClip(block: string[], names: string[], fallback: number): ParsedCli
   const about = /about\s+(\d+)\s*s/i.exec(head);
   const range = /(\d+:\d{2})\s*[–-]\s*(\d+:\d{2})/.exec(head);
   const body = rest.join('\n').trim();
-  const slugline = rest.find((l) => /^\s*(INT|EXT)\b/i.test(l));
+  // The place line, on a line of its own or at the end of the CLIP line ("… (about 30 s) INT. BOATHOUSE — EVENING").
+  const inline = /\b((?:INT|EXT)\b\.?\s.*)$/.exec(head)?.[1];
+  const slugline = rest.find((l) => /^\s*(INT|EXT)\b/i.test(l)) ?? inline;
   return {
     number: head ? Number(/CLIP\s+(\d+)/i.exec(head)![1]) : fallback,
     title: titleCase(head.split(DASH)[1]?.replace(/\s*\d+:\d{2}.*$/, '').trim() || `Clip ${fallback}`),
     duration: about ? Number(about[1]) : range ? seconds(range[2]) - seconds(range[1]) : null,
-    prompt: body,
+    prompt: slugline === inline && inline ? `${inline}\n\n${body}` : body, // the place goes to the model too
     location: slugline ? parseLocation(slugline) : null,
     characters: mentioned(names, body),
   };
