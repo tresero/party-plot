@@ -64,14 +64,14 @@ const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onCh
   const panel = useImagePanel();
   const { can } = useMe();
   return (
-    <div className="flex w-24 flex-col items-center" draggable={edit || can("generate")}
+    <div className="flex min-w-16 max-w-48 flex-col items-center" draggable={edit || can("generate")}
       onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(
         { id: i.id, name: i.name, url: i.url, file_key: i.file_key, element_id: i.element_id, look_id: i.look_id }))}>
       <button type="button" disabled={!edit}
         title={`${i.model ?? "uploaded"}${i.is_primary ? " · primary" : edit ? " · make primary" : ""}`}
         onClick={() => !i.is_primary && run("Could not save", () => dp.setPrimaryImage(i.id))}
-        className={cn("relative size-24 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
-        <img src={i.url} alt="" className="size-full object-cover" />
+        className={cn("relative h-24 overflow-hidden rounded border", i.is_primary && "ring-2 ring-primary")}>
+        <img src={i.url} alt="" className="h-full w-auto max-w-48 object-contain" />
         {i.is_primary && <Star className="absolute top-1 right-1 size-3 fill-primary text-primary" />}
       </button>
       <input key={i.name} defaultValue={i.name} onBlur={(e) => save("element_image", i, "name", e.target.value)}

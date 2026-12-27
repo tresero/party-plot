@@ -92,8 +92,8 @@ const OtherSeries = ({ seriesId, onPick }: { seriesId: number; onPick: (image: R
         <div className="flex max-h-48 flex-wrap gap-1 overflow-y-auto">
           {(images ?? []).map((i) => (
             <button key={i.id} type="button" onClick={() => onPick(i)} title={`Use ${i.name} as a reference`}
-              className="size-12 overflow-hidden rounded border hover:ring-2 hover:ring-primary">
-              <img src={i.url} alt={i.name} className="size-full object-cover" />
+              className="h-12 overflow-hidden rounded border hover:ring-2 hover:ring-primary">
+              <img src={i.url} alt={i.name} className="h-full w-auto max-w-24 object-contain" />
             </button>
           ))}
         </div>
@@ -165,9 +165,9 @@ export const ImagePanel = ({ seriesId, elements, looks, models, onChanged }: {
           refuse={element ? undefined : "Pick who or what in “Save to” first: the images are kept in their library, then used here"}
           label="References" className="flex min-h-24 flex-wrap gap-2 border border-dashed p-2">
           {d.refs.map((r, i) => (
-            <div key={r.id} className={cn("flex w-20 flex-col items-center", i >= max && "opacity-40")}>
-              <div className="relative size-20 overflow-hidden rounded border">
-                <img src={r.url} alt="" className="size-full object-cover" />
+            <div key={r.id} className={cn("flex flex-col items-center", i >= max && "opacity-40")}>
+              <div className="relative h-20 min-w-12 overflow-hidden rounded border">
+                <img src={r.url} alt="" className="h-full w-auto max-w-40 object-contain" />
                 <span className="absolute top-0.5 left-0.5 rounded bg-background/80 px-1 text-[10px] font-medium">{i + 1}</span>
                 <button type="button" onClick={() => set({ refs: d.refs.filter((x) => x.id !== r.id) })} aria-label={`Remove ${r.name}`}
                   className="absolute top-0.5 right-0.5 rounded bg-background/80"><X className="size-3" /></button>

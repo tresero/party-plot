@@ -67,7 +67,13 @@ const ModelPicks = ({ models, paid, picks, setPicks }: {
   );
 };
 
-const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: string; onChanged: () => void }) => {
+/** A take's frame shape, "16:9" → "16 / 9": what it was made at, else the series'. */
+const frame = (ratio: string) => ratio.replace(":", " / ");
+const isWide = (ratio: string) => { const [w, h] = ratio.split(":").map(Number); return w > h; };
+
+const TakeCard = memo(({ take, modelName, seriesAspect, onChanged }: {
+  take: Rec; modelName: string; seriesAspect: string; onChanged: () => void;
+}) => {
   const dp = useDataProvider<StudioDataProvider>();
   const notify = useNotify();
   const [update] = useUpdate();
@@ -84,13 +90,15 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
     }
   };
   const p = take.params ?? {};
+  const aspect: string = p.aspect_ratio ?? seriesAspect;
   return (
-    <div className={cn("flex w-56 flex-col gap-1 rounded-lg border p-2 text-xs",
+    <div className={cn("flex shrink-0 flex-col", isWide(aspect) ? "w-96" : "w-56", " gap-1 rounded-lg border p-2 text-xs",
       take.kept === true && "border-green-600 ring-1 ring-green-600", take.kept === false && "opacity-50")}>
       {take.status === "completed" && take.video_url ? (
-        <video src={take.video_url} controls preload="metadata" playsInline className="aspect-[9/16] w-full rounded bg-black object-contain" />
+        <video src={take.video_url} controls preload="metadata" playsInline style={{ aspectRatio: frame(aspect) }}
+          className="w-full rounded bg-black object-contain" />
       ) : (
-        <div className={cn("flex aspect-[9/16] w-full items-center justify-center rounded bg-muted p-2 text-center",
+        <div style={{ aspectRatio: frame(aspect) }} className={cn("flex w-full items-center justify-center rounded bg-muted p-2 text-center",
           take.status === "failed" && "text-destructive")}>
           {take.status === "failed" ? take.error : `${String(take.status).replace("_", " ")}…`}
         </div>
@@ -134,8 +142,9 @@ const TakeCard = memo(({ take, modelName, onChanged }: { take: Rec; modelName: s
   );
 });
 
-const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, added, onChanged }: {
+const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, added, seriesAspect, onChanged }: {
   clip: Rec; takes: Rec[]; elements: Rec[]; looks: Rec[]; models: VideoModel[]; paid: Paid[]; picks: Pick[]; added?: boolean;
+  seriesAspect: string;
   onChanged: () => void;
 }) => {
   const dp = useDataProvider<StudioDataProvider>();
@@ -239,7 +248,8 @@ const ClipSection = ({ clip, takes, elements, looks, models, paid, picks, added,
         {takes.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-2">
             {takes.map((t) => (
-              <TakeCard key={t.id} take={t} modelName={models.find((m) => m.id === t.model)?.name ?? t.model} onChanged={onChanged} />
+              <TakeCard key={t.id} take={t} modelName={models.find((m) => m.id === t.model)?.name ?? t.model}
+                seriesAspect={seriesAspect} onChanged={onChanged} />
             ))}
           </div>
         )}
@@ -308,7 +318,8 @@ export const EpisodePage = () => {
       {(clips ?? []).map((c) => (
         <ClipSection key={c.id} clip={c} takes={(takes ?? []).filter((t) => t.clip_id === c.id)}
           elements={[...(elements ?? [])].sort(byPart)} looks={looks ?? []}
-          models={models} paid={paid} picks={known} added={c.id === added} onChanged={onChanged} />
+          models={models} paid={paid} picks={known} added={c.id === added} seriesAspect={series?.aspect_ratio ?? "9:16"}
+          onChanged={onChanged} />
       ))}
     </div>
   );
