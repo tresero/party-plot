@@ -2,7 +2,7 @@
 // to three models at a time, to watch side by side and keep or reject. Nothing is generated without a click on a
 // button that shows the rough cost. What each person can change, generate or delete follows their role (useMe).
 import { memo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useDataProvider, useGetList, useGetOne, useNotify, useUpdate } from "ra-core";
 import { Download, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Pick, StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, SeriesCrumbs, Took, usePaid } from "./common";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, pad, RenderTime, SeriesCrumbs, usePaid } from "./common";
 import { AddClipButton, NewEpisodeButton } from "./import-script";
 import { ModelPicker } from "./model-picker";
 import {
@@ -113,7 +113,8 @@ const TakeCard = memo(({ take, modelName, seriesAspect, onChanged }: {
         <span>{[p.duration && `${p.duration}s`, p.resolution].filter(Boolean).join(" · ")}{take.inputs?.first_frame ? " · continues" : ""}</span>
         <span>{take.inputs?.images?.length ?? 0} refs</span>
       </div>
-      <Took seconds={take.render_seconds} />
+      <RenderTime seconds={take.render_seconds} startedAt={ACTIVE.has(take.status) ? take.created_at : null}
+        like={{ kind: "video", model: take.model, resolution: take.resolution, length: p.duration }} />
       <div className="flex gap-1">
         {take.status === "completed" && (
           <>
@@ -295,7 +296,11 @@ export const EpisodePage = () => {
       <div className="flex flex-wrap items-baseline gap-3">
         {series && <SeriesCrumbs series={series} page={`E${pad(episode.number)} ${episode.title}`} />}
         <h1 className="text-2xl font-semibold">E{pad(episode.number)} · {episode.title}</h1>
-        <span className="text-sm text-muted-foreground">{episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}</span>
+        <span className="text-sm text-muted-foreground">
+          {episode.clips_kept} of {episode.clips} kept · spent {money(episode.spent)}
+          {series && <> · <Link to={`/series/${series.id}`} className="underline-offset-2 hover:underline"
+            title="Every take in this series is made at this aspect ratio: change it on the series page">{series.aspect_ratio}</Link></>}
+        </span>
         {can("edit") && (
           <span className="ml-auto flex gap-2">
             <AddClipButton seriesId={episode.series_id} episodeId={id} next={(last?.number ?? 0) + 1}

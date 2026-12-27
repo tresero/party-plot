@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  roughly, typicalSeconds,
   defaultResolution, estimate, estimateImages, estimateTake, imagePriceLabel, isFreeImage, isFreeVideo, listedImagePrice,
   pricePerSecond, snapDuration, sortModels, took, type ImageModel, type Paid, type VideoModelData,
 } from "@/studio/models";
@@ -50,9 +51,26 @@ const seedream = image("bytedance-seed/seedream-5-5", [
 const flux = image("black-forest-labs/flux.2-pro", [{ billable: "output_image", unit: "megapixel", cost_usd: 0.03 }]);
 const banana = image("google/gemini-nano-banana-3", [{ billable: "output_image", unit: "token", cost_usd: 0.00003 }]);
 const paid: Paid[] = [
-  { kind: "image", model: "google/gemini-nano-banana-3", resolution: null, runs: 3, per_unit: 0.039 },
-  { kind: "video", model: "s", resolution: null, runs: 2, per_unit: 0.07 },
+  { kind: "image", model: "google/gemini-nano-banana-3", resolution: null, runs: 3, per_unit: 0.039, typical_seconds: 21.6 },
+  { kind: "video", model: "s", resolution: null, runs: 2, per_unit: 0.07, typical_seconds: null },
+  { kind: "video", model: "w", resolution: "720p", runs: 4, per_unit: 0.1, typical_seconds: 30 },
 ];
+
+describe("typical render time", () => {
+  it("is per second of video at that resolution, and per job for images", () => {
+    expect(typicalSeconds(paid, "video", "w", "720p", 40)).toBe(1200);
+    expect(typicalSeconds(paid, "video", "w", "1080p", 40)).toBeNull();
+    expect(typicalSeconds(paid, "video", "w", "720p", null)).toBeNull();
+    expect(typicalSeconds(paid, "image", "google/gemini-nano-banana-3")).toBe(21.6);
+  });
+  it("is nothing before a render like it has been timed", () => {
+    expect(typicalSeconds(paid, "video", "s", null, 10)).toBeNull();
+    expect(typicalSeconds(paid, "image", "other")).toBeNull();
+  });
+  it("reads roughly", () => {
+    expect([roughly(10), roughly(90), roughly(1500), roughly(3900)]).toEqual(["1 min", "2 min", "25 min", "1h 5m"]);
+  });
+});
 
 describe("image prices", () => {
   it("uses the plain per-image price, not a high-resolution one", () => {

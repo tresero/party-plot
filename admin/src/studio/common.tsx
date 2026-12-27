@@ -1,12 +1,13 @@
 // Small pieces the studio pages share.
 import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
 import { useDelete, useGetList, useNotify, type Identifier } from "ra-core";
 import { Trash2 } from "lucide-react";
 import { Breadcrumb } from "@/components/admin/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { price, took, type Paid } from "./models";
+import { price, roughly, took, typicalSeconds, type Paid } from "./models";
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -77,11 +78,44 @@ export const DeleteButton = ({ resource, record, what, allowed, onDeleted }: {
 export const usePaid = (): Paid[] =>
   (useGetList("model_cost", { pagination: { page: 1, perPage: 1000 }, sort: { field: "id", order: "ASC" } }).data ?? []) as Paid[];
 
-/** How long a render took, from Generate to its end (render_seconds); nothing until it has ended. */
-export const Took = ({ seconds, className }: { seconds?: number | null; className?: string }) =>
-  seconds == null ? null : (
-    <span className={cn("text-muted-foreground", className)} title="How long it took, from Generate to done">took {took(seconds)}</span>
+/** The time now, again every `every` ms while it is set. */
+const useNow = (every: number | null) => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!every) return;
+    const timer = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [every]);
+  return now;
+};
+
+/** How long a render takes, for takes and library images alike. Ended: "took 2m 14s" (render_seconds). Running (since
+ *  startedAt): about how long is left, from how long renders like it usually take here (api.model_cost), or, before
+ *  one has been timed, how long so far. */
+export const RenderTime = ({ seconds, startedAt, like, className }: {
+  seconds?: number | null;
+  startedAt?: string | null;
+  like?: { kind: Paid["kind"]; model: string; resolution?: string | null; length?: number | null };
+  className?: string;
+}) => {
+  const paid = usePaid();
+  const running = seconds == null && !!startedAt;
+  const now = useNow(running ? 15_000 : null);
+  const style = cn("text-muted-foreground", className);
+  if (seconds != null) return <span className={style} title="How long it took, from Generate to done">took {took(seconds)}</span>;
+  if (!running) return null;
+  const soFar = Math.max(0, (now - Date.parse(startedAt)) / 1000);
+  const usual = like ? typicalSeconds(paid, like.kind, like.model, like.resolution, like.length) : null;
+  if (usual == null) {
+    return <span className={style} title="Nothing like it has been timed here yet, so no estimate">{roughly(soFar)} so far</span>;
+  }
+  const left = usual - soFar;
+  return (
+    <span className={style} title={`Renders like this usually take about ${roughly(usual)} here`}>
+      {left > 60 ? `about ${roughly(left)} left` : left > 0 ? "about a minute left" : `longer than usual (${roughly(usual)})`}
+    </span>
   );
+};
 
 /** What something cost (what OpenRouter charged), with its estimate beside it; while it is being made, the estimate. */
 export const Cost = ({ cost, estimate, done, className }: {

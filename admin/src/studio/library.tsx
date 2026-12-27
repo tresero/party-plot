@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { StudioDataProvider } from "@/lib/data-provider";
 import { useMe } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, SeriesCrumbs, SeriesTabs, Took } from "./common";
+import { byPart, Cost, DeleteButton, errorText, NativeSelect, PARTS, RenderTime, SeriesCrumbs, SeriesTabs } from "./common";
 import { DRAG_TYPE, ImagePanel, ImagePanelProvider, useImagePanel } from "./image-panel";
 import { Uploader } from "./uploader";
 import { money, type ImageModel } from "./models";
@@ -88,7 +88,7 @@ const ImageTile = ({ image: i, looks, naming, actions: { edit, save, run }, onCh
         </select>
       )}
       {i.model && <Cost cost={i.cost} estimate={i.estimate} done className="text-center text-[10px] leading-tight" />}
-      <Took seconds={i.render_seconds} className="text-center text-[10px] leading-tight" />
+      <RenderTime seconds={i.render_seconds} className="text-center text-[10px] leading-tight" />
       <div className="flex">
         <a href={i.download_url} title={`Download ${i.name}`} aria-label={`Download ${i.name}`}
           className={buttonVariants({ size: "xs", variant: "ghost" })}><Download /></a>
@@ -163,7 +163,10 @@ const LookGroup = ({ element, look, images, jobs, looks, titled, naming, onAdded
         {images.map((i) => <ImageTile key={i.id} image={i} looks={looks} naming={i.id === naming} actions={actions} onChanged={onChanged} />)}
         {jobs.filter(isOpen).map((j) => (
           <div key={j.id} className="flex size-24 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
-            <span className="flex flex-col items-center">making {j.n}…<Cost estimate={j.estimate} done={false} /></span>
+            <span className="flex flex-col items-center text-center">
+              making {j.n}…<Cost estimate={j.estimate} done={false} />
+              <RenderTime startedAt={j.created_at} like={{ kind: "image", model: j.model }} className="text-[10px]" />
+            </span>
           </div>
         ))}
         {!edit && !images.length && <span className="text-sm text-muted-foreground">No images yet.</span>}

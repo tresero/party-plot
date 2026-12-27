@@ -22,8 +22,11 @@ export type ImageModelData = {
 /** trains: every host may train on what it is sent (true), one doesn't (false), not known until first used (null). */
 export type VideoModel = { id: string; name: string; data: VideoModelData; trains?: boolean | null };
 export type ImageModel = { id: string; name: string; data: ImageModelData; trains?: boolean | null };
-/** What the workspace has really paid per second (video, by resolution) or per image (api.model_cost). */
-export type Paid = { kind: "video" | "image"; model: string; resolution: string | null; runs: number; per_unit: number };
+/** What the workspace has really paid per model (api.model_cost), and how long its renders usually take: typical_seconds
+ *  per second of video, or per image job. */
+export type Paid = {
+  kind: "video" | "image"; model: string; resolution: string | null; runs: number; per_unit: number; typical_seconds: number | null;
+};
 
 /** Best first for microdramas (talking, consistent faces, long clips), then everything else by name. */
 export const RECOMMENDED = [
@@ -110,6 +113,21 @@ export type Estimate = { amount: number; from: "list" | "paid" } | null;
 const round = (v: number) => Math.round(v * 1000) / 1000;
 const paidFor = (paid: Paid[], kind: Paid["kind"], model: string, resolution?: string | null) =>
   paid.find((p) => p.kind === kind && p.model === model && (kind === "image" || (p.resolution ?? null) === (resolution ?? null)));
+
+/** About how long a render usually takes here, in seconds: videos by resolution and length, images per job. */
+export const typicalSeconds = (paid: Paid[], kind: Paid["kind"], model: string, resolution?: string | null,
+  length?: number | null): number | null => {
+  const t = paidFor(paid, kind, model, resolution)?.typical_seconds;
+  if (t == null) return null;
+  if (kind === "image") return t;
+  return length ? t * length : null;
+};
+
+/** A rough length of time: "1 min", "25 min", "1h 5m". */
+export const roughly = (seconds: number) => {
+  const m = Math.max(1, Math.round(seconds / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${m % 60}m`;
+};
 
 export const estimateTake = (m: VideoModel | undefined, resolution: string | undefined, target: number | null, paid: Paid[]): Estimate => {
   const listed = estimate(m?.data, resolution, target);
