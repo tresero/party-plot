@@ -99,7 +99,8 @@ const TakeCard = memo(({ take, modelName, seriesAspect, onChanged }: {
           className="w-full rounded bg-black object-contain" />
       ) : (
         <div style={{ aspectRatio: frame(aspect) }} className={cn("flex w-full items-center justify-center rounded bg-muted p-2 text-center",
-          take.status === "failed" && "text-destructive")}>
+          // An error can be longer than a wide frame is tall: it scrolls inside the frame.
+          take.status === "failed" && "items-start justify-start overflow-y-auto text-left break-words text-destructive")}>
           {take.status === "failed" ? take.error : `${String(take.status).replace("_", " ")}…`}
         </div>
       )}
